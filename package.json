@@ -1,0 +1,40 @@
+{
+  "name": "muxpay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "setup": "npm ci && tsx scripts/deploy.ts",
+    "dev": "concurrently --kill-others --names api,web 'npm run dev -w @muxpay/server' 'npm run dev -w @muxpay/web'",
+    "demo": "npm run build && tsx scripts/demo.ts",
+    "build": "npm run build -w @muxpay/web",
+    "test": "concurrently --names ts,rust \"npm run test:ts\" \"npm run test:rust\"",
+    "typecheck": "tsc --noEmit",
+    "deploy": "tsx scripts/deploy.ts",
+    "demo:agent": "tsx scripts/demo.ts --agent-only",
+    "test:ts": "NODE_OPTIONS=--experimental-sqlite vitest run packages/sdk apps/server apps/mcp",
+    "test:rust": "cargo test --workspace"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@stellar/stellar-sdk": "17.4.0",
+    "@x402/core": "2.35.0",
+    "@x402/fetch": "2.35.0",
+    "@x402/stellar": "2.35.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "concurrently": "^9.2.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@muxpay/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./stellar": "./src/stellar.ts",
+    "./quotes": "./src/quotes.ts",
+    "./types": "./src/types.ts",
+    "./network": "./src/network.ts",
+    "./x402": "./src/x402.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0",
+    "@x402/core": "2.35.0",
+    "@x402/stellar": "2.35.0"
+  }
+}

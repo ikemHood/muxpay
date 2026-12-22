@@ -1,0 +1,17 @@
+{
+  "name": "@muxpay/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --experimental-sqlite src/main.ts",
+    "start": "tsx --experimental-sqlite src/main.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "@muxpay/sdk": "0.1.0",
+    "hono": "^4.12.0",
+    "@x402/core": "2.35.0",
+    "@x402/stellar": "2.35.0"
+  }
+}

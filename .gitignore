@@ -1,0 +1,9 @@
+.env
+.keys.json
+*.db
+*.db-*
+target/
+node_modules/
+dist/
+.env.*.tmp
+.cargo-home/
