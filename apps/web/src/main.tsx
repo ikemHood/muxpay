@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import QRCode from "qrcode";
+import { toUnits } from "@muxpay/sdk/amount";
 import { USDC, XLM } from "@muxpay/sdk/network";
 import type { GuardStatus, Health, Invoice, InvoiceDetail, InvoiceStatus, Refund, SweepResult, TreasuryBalances } from "@muxpay/sdk/types";
 import "./styles.css";
@@ -39,13 +40,23 @@ function decimalAmount(amount: string, decimals: number) {
   return `${(units / scale).toLocaleString("en-US")}${fraction ? `.${fraction}` : ""}`;
 }
 
+function usdAmount(amount: string) {
+  const [whole, fraction = ""] = decimalAmount(amount, 7).split(".");
+  return `$${whole}.${fraction.padEnd(2, "0")}`;
+}
+
+// XLM, Circle USDC and mUSDC all use seven decimal places.
+function hasKnownDecimals(token: string, settlement?: string) {
+  return token === XLM || token === USDC || token === settlement;
+}
+
 function displayAmount(amount: string, token: string, settlement?: string) {
-  if (token !== XLM && token !== USDC && token !== settlement) return `${amount} base units`;
+  if (!hasKnownDecimals(token, settlement)) return `${amount} base units`;
   return `${decimalAmount(amount, 7)} ${tokenName(token, settlement)}`;
 }
 
 function invoiceAmount(invoice: Invoice, amount = invoice.amount, settlement?: string) {
-  return invoice.currency === "USD" ? `$${decimalAmount(amount, 7)}` : displayAmount(amount, invoice.token, settlement);
+  return invoice.currency === "USD" ? usdAmount(amount) : displayAmount(amount, invoice.token, settlement);
 }
 
 function errorMessage(error: unknown) {
@@ -227,6 +238,11 @@ function Dashboard() {
     return () => { active = false; clearTimeout(timer); };
   }, [selected]);
 
+  const settlement = health?.settlement;
+  const defaultToken = health?.acceptedTokens.includes(XLM) ? XLM : health?.acceptedTokens[0] ?? XLM;
+  const invoiceToken = token || defaultToken;
+  const decimalInput = currency === "USD" || hasKnownDecimals(invoiceToken, settlement);
+
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -235,7 +251,7 @@ function Dashboard() {
       const created = await api<Invoice>("invoices", {
         key: apiKey,
         body: {
-          ...(currency === "USD" ? { currency, amountUsd: usdUnits(amount) } : { amount, token: token || undefined }),
+          ...(currency === "USD" ? { currency, amountUsd: toUnits(amount) } : { amount: decimalInput ? toUnits(amount) : amount, token: token || undefined }),
           description, expiresInSec: expires ? Number(expires) : undefined,
         },
       });
@@ -270,7 +286,6 @@ function Dashboard() {
     }
   }
 
-  const settlement = health?.settlement;
   const pendingRefund = detail?.refunds.some((refund) => refund.status === "pending");
   const canRefund = health?.refundsEnabled && detail && BigInt(detail.refundableAmount) > 0n;
   return (
@@ -289,15 +304,17 @@ function Dashboard() {
                   {health?.treasuryEnabled && <option value="USD">USD</option>}
                 </select>
               </label>
-              <label>{currency === "USD" ? "Amount in USD" : "Amount in base units"}
-                <input required inputMode={currency === "USD" ? "decimal" : "numeric"}
-                  pattern={currency === "USD" ? "[0-9]+([.][0-9]{1,7})?" : "[1-9][0-9]{0,38}"}
+              <label>Amount in {currency === "USD" ? "USD" : decimalInput ? tokenName(invoiceToken, settlement) : "base units"}
+                <input required inputMode={decimalInput ? "decimal" : "numeric"}
+                  placeholder={decimalInput ? "12.50" : undefined}
+                  title={decimalInput ? "Use digits and up to 7 decimal places, for example 12.50" : "Use a whole number"}
+                  pattern={decimalInput ? "[0-9]+([.][0-9]{1,7})?" : "[1-9][0-9]{0,38}"}
                   value={amount} onChange={(event) => setAmount(event.target.value)} />
               </label>
             </div>
             {currency === "token" && <label>Token
-              <select value={token} onChange={(event) => setToken(event.target.value)}>
-                <option value="">Default ({tokenName(health?.acceptedTokens.includes(XLM) ? XLM : health?.acceptedTokens[0] || XLM, settlement)})</option>
+              <select value={token} onChange={(event) => { setToken(event.target.value); setAmount(""); }}>
+                <option value="">Default ({tokenName(defaultToken, settlement)})</option>
                 {health?.acceptedTokens.map((item) => <option key={item} value={item}>{tokenName(item, settlement)}</option>)}
               </select>
             </label>}
@@ -365,11 +382,6 @@ function Dashboard() {
   );
 }
 
-function usdUnits(input: string) {
-  const [whole, fraction = ""] = input.split(".");
-  return (BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0"))).toString();
-}
-
 function Treasury({ apiKey }: { apiKey: string }) {
   const [data, setData] = useState<TreasuryBalances>();
   const [asset, setAsset] = useState("XLM");
@@ -422,7 +434,7 @@ function Treasury({ apiKey }: { apiKey: string }) {
       <tbody>{data.balances.map((balance) => <tr key={balance.token}>
         <th scope="row">{balance.label}</th>
         <td>{decimalAmount(balance.amount, balance.decimals)}</td>
-        <td>{balance.valueUsd === null ? "Unavailable" : `$${decimalAmount(balance.valueUsd, 7)}`}</td>
+        <td>{balance.valueUsd === null ? "Unavailable" : usdAmount(balance.valueUsd)}</td>
         <td><div className="actions">
           {balance.token !== data.settlement && <button className="primary" type="button"
             disabled={busy || !apiKey || balance.amount === "0" || !balance.asset}

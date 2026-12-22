@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./amount": "./src/amount.ts",
     "./stellar": "./src/stellar.ts",
     "./quotes": "./src/quotes.ts",
     "./types": "./src/types.ts",

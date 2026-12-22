@@ -7,7 +7,7 @@ import type { PaymentRequired } from "@x402/core/types";
 import { TESTNET_RPC, XLM, isTokenAmount, scAddress, simulate, transfer } from "@muxpay/sdk/stellar";
 import type { InvoiceDetail, Refund, SweepResult } from "@muxpay/sdk/types";
 import { MuxStellarClient, STELLAR_NETWORK } from "@muxpay/sdk/x402";
-import { fromUnits, toUnits } from "./amount";
+import { fromUnits, toUnits } from "@muxpay/sdk/amount";
 
 const limit = 256_000;
 const asset = z.string().refine((token) => StrKey.isValidContract(token), "Supply a Stellar token contract ID");

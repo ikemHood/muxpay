@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { expect, it } from "vitest";
-import { fromUnits, toUnits } from "./amount";
+import { fromUnits, toUnits } from "@muxpay/sdk/amount";
 import { makeMcp } from "./server";
 
 it("converts human amounts exactly", () => {

@@ -37,7 +37,7 @@ The first setup takes about five minutes, mostly compiling the contracts. The de
 
 The demo starts a temporary server and webhook receiver. It pays and refunds a 1 XLM invoice, verifies the signed webhooks, then pays a $0.50 USD invoice in XLM. It compares the Circle USDC and mUSDC pools with the oracle price. Nobody arbitrages the mUSDC pool, so the demo first trades it back to the guard price if the market has moved, then submits the conversion and checks the result on chain. It prints transaction hashes and both pool decisions. The full demo also runs the agent flow below.
 
-Run `npm run dev` to open [the dashboard](http://localhost:5173). Enter the `API_KEY` from `.env` to create an invoice or convert a balance from Treasury. Checkout shows the exact token amounts and a W address the payer can copy or scan. For a payment without a browser wallet, run `npx tsx scripts/pay.ts <invoiceId-or-W-address> <amount-in-base-units>`. Set `PAYER_SECRET` to a funded testnet account and pass the token contract ID as the third argument to pay with another token.
+Run `npm run dev` to open [the dashboard](http://localhost:5173). Enter the `API_KEY` from `.env` to create an invoice or convert a balance from Treasury. Type amounts as you would write them, such as `0.50`. Checkout shows the exact token amounts and a W address the payer can copy or scan. For a payment without a browser wallet, run `npx tsx scripts/pay.ts <invoiceId-or-W-address> <amount>`, for example `12.50`. Set `PAYER_SECRET` to a funded testnet account and pass the token contract ID as the third argument to pay with another token.
 
 ## Price guard
 

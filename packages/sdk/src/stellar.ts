@@ -3,8 +3,10 @@ import {
 } from "@stellar/stellar-sdk";
 import type { Transaction, xdr } from "@stellar/stellar-sdk";
 
+import { MAX_I128 } from "./amount";
+
+export { MAX_I128 };
 export { TESTNET_RPC, USDC, XLM } from "./network";
-export const MAX_I128 = (1n << 127n) - 1n;
 
 export function isTokenAmount(value: unknown): value is string {
   return typeof value === "string" && /^[1-9]\d{0,38}$/.test(value) && BigInt(value) <= MAX_I128;

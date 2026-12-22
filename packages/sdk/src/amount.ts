@@ -1,11 +1,12 @@
-import { MAX_I128 } from "@muxpay/sdk/stellar";
+export const MAX_I128 = (1n << 127n) - 1n;
 
 export function toUnits(value: string, decimals = 7): string {
   if (!/^\d{1,39}(\.\d+)?$/.test(value)) throw new Error("Enter a positive decimal amount");
   const [whole, fraction = ""] = value.split(".");
   if (fraction.length > decimals) throw new Error(`Amount supports up to ${decimals} decimal places`);
   const units = BigInt(whole + fraction.padEnd(decimals, "0"));
-  if (units <= 0n || units > MAX_I128) throw new Error("Amount is outside the supported range");
+  if (units <= 0n) throw new Error("Enter an amount greater than zero");
+  if (units > MAX_I128) throw new Error("Amount is outside the supported range");
   return units.toString();
 }
 
