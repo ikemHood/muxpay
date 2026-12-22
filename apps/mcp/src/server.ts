@@ -206,12 +206,16 @@ export function makeMcp(env: NodeJS.ProcessEnv) {
       const diagnostic = await simulateWalletTransfer(stellar, wallet, secret, chosen.asset, chosen.payTo, BigInt(chosen.amount));
       throw new Error(walletRejection(diagnostic) ?? "Stellar payment simulation failed");
     }
-    const { response, json } = await request<{ transaction?: string; payments?: InvoiceDetail["payments"] }>(url, { headers: {
+    const { response, json } = await request<{ error?: unknown; transaction?: string; payments?: InvoiceDetail["payments"] }>(url, { headers: {
       "PAYMENT-SIGNATURE": encodePaymentSignatureHeader({
         ...signed, accepted: chosen, resource: result.terms.resource,
       }),
     } });
-    if (!response.ok) throw new Error(`Payment endpoint returned HTTP ${response.status}`);
+    if (!response.ok) {
+      // The endpoint is untrusted, so pass on only a short, plain reason.
+      const reason = typeof json.error === "string" && /^[\w .-]{1,100}$/.test(json.error) ? `: ${json.error}` : "";
+      throw new Error(`Payment endpoint returned HTTP ${response.status}${reason}`);
+    }
     return {
       status: response.status, token, amount: fromUnits(chosen.amount, places), payTo: chosen.payTo,
       transaction: response.status === 202 ? json.transaction : json.payments?.at(-1)?.txHash,

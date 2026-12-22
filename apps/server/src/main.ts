@@ -20,7 +20,7 @@ const refunds = makeRefunds(server, store, config);
 let preparingRefund = false;
 const treasury = makeTreasury(server, config, () => preparingRefund || Boolean(store.pendingRefund()));
 const x402 = process.env.FACILITATOR_SECRET ? makeX402(server, store, config, process.env.FACILITATOR_SECRET,
-  Number(process.env.FACILITATOR_MAX_FEE_STROOPS || 1_000_000)) : undefined;
+  Number(process.env.FACILITATOR_MAX_FEE_STROOPS || 3_000_000)) : undefined;
 const app = createApi(store, config, async (id, amount) => {
   if (preparingRefund || treasury?.isSubmitting()) throw new RefundError("An operator transaction is in progress", 409);
   preparingRefund = true;
