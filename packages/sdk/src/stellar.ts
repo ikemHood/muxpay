@@ -19,10 +19,10 @@ export function transfer(token: string, from: string, to: string, amount: bigint
   );
 }
 
-export async function prepare(server: rpc.Server, source: string, operation: xdr.Operation): Promise<Transaction> {
+export async function prepare(server: rpc.Server, source: string, operation: xdr.Operation, timeoutSec = 60): Promise<Transaction> {
   const account = await server.getAccount(source);
   const transaction = new TransactionBuilder(account, { fee: "1000", networkPassphrase: Networks.TESTNET })
-    .addOperation(operation).setTimeout(60).build();
+    .addOperation(operation).setTimeout(timeoutSec).build();
   return server.prepareTransaction(transaction);
 }
 

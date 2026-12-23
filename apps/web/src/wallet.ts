@@ -17,15 +17,20 @@ export async function payWithWallet(payment: Pick<Invoice, "address" | "token" |
   try {
     ({ address } = await StellarWalletsKit.authModal());
   } catch {
-    throw new Error("Wallet connection ended. Connect Varial or copy the address to pay from a compatible testnet wallet.");
+    throw new Error("Wallet not connected. Unlock Varial (formerly Freighter), approve the connection and try again, or copy the address to pay another way.");
   }
   if (!StrKey.isValidEd25519PublicKey(address)) {
     throw new Error("Use a funded testnet account that starts with G.");
   }
+  const network = await StellarWalletsKit.getNetwork().catch(() => undefined);
+  if (network && network.networkPassphrase !== Networks.TESTNET) {
+    throw new Error("Your wallet is on a different network. Switch it to Testnet, then try again.");
+  }
   const server = new rpc.Server(rpcUrl, { timeout: 15_000 });
   let transaction: Transaction;
   try {
-    transaction = await prepare(server, address, transfer(payment.token, address, payment.address, BigInt(payment.amount)));
+    // Leave the payer time to unlock the wallet and review the transfer.
+    transaction = await prepare(server, address, transfer(payment.token, address, payment.address, BigInt(payment.amount)), 300);
   } catch {
     throw new Error("Could not prepare the transfer. Check your testnet balance, or copy the address to pay manually.");
   }

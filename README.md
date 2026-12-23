@@ -2,6 +2,10 @@
 
 MuxPay gives merchants a separate Stellar testnet deposit address for each invoice. Each W address encodes the invoice ID and the same Soroban vault. The payer transfers a token to that address, and the watcher gets the invoice ID from the transfer event. Merchants can price invoices in USD and convert pooled vault balances to their settlement token.
 
+![A merchant creates a $0.50 invoice, a payer pays it from checkout with a browser wallet, and the dashboard marks it paid](docs/wallet-demo.gif)
+
+A $0.50 invoice paid on testnet from a browser wallet. The wallet approval popup is not shown.
+
 **Who it is for**
 
 - **Merchants and platforms** that take stablecoin payments and need each one matched to an order, without memos or an account per customer.
@@ -149,11 +153,12 @@ Start each MCP role in a separate process. Replace the example paths with absolu
 | W-address XLM payment | [4b0e6cb4…ca1138](https://stellar.expert/explorer/testnet/tx/4b0e6cb45d16c3a8e611ac68df6a34688d3fe78b794e8570021abaffa8ca1138) |
 | XLM refund | [8d4532c1…b56c4a](https://stellar.expert/explorer/testnet/tx/8d4532c19681e9f84b54d8a167da8062c64c5f7ed57d9c3ad33d18416db56c4a) |
 | USD invoice paid in XLM | [a2f66e3d…aa06ac](https://stellar.expert/explorer/testnet/tx/a2f66e3d309107541a1060d6caf3f58429d79a66b139de988ace7b0b5daa06ac) |
+| $0.50 invoice paid from checkout with Varial | [6441cbf2…912101](https://stellar.expert/explorer/testnet/tx/6441cbf29101b6c6b06ed6d36d095945c0ef9d18510be8f339422d1115912101) |
 | XLM converted to mUSDC | [de2e76f0…fcb2a2](https://stellar.expert/explorer/testnet/tx/de2e76f0620d5f8df7e9512adb43b5b8c37959863a17668d9db24ac51afcb2a2) |
 
 ## Scope
 
-The demo uses a testnet asset with no redemption backing. Feed ages and market prices change over time. The demo pool drifts from the reference price between runs, so conversions from the dashboard may be blocked until `npm run demo` reprices it. Also, a large conversion can exceed the allowed deviation through its own price impact. Setup preserves the live reserves on rerun. Treasury has no per-invoice reserve for refunds. Browser-wallet signing to W addresses remains unverified. Checkout includes manual payment instructions. Circle CCTP is out of scope because its forwarder cannot parse W destinations.
+The demo uses a testnet asset with no redemption backing. Feed ages and market prices change over time. The demo pool drifts from the reference price between runs, so conversions from the dashboard may be blocked until `npm run demo` reprices it. Also, a large conversion can exceed the allowed deviation through its own price impact. Setup preserves the live reserves on rerun. Treasury has no per-invoice reserve for refunds. Paying a W address from checkout was tested with one browser wallet, Varial 5.55.0 (formerly Freighter). Other wallets are untested, so checkout also shows the address to copy or scan. Circle CCTP is out of scope because its forwarder cannot parse W destinations.
 
 Run `npm test` for SDK, API, and contract tests. Run `npm run build` for the production web bundle and `npm run typecheck` for TypeScript across workspaces and scripts. To serve the production bundle, run `NODE_ENV=production npm run start -w @muxpay/server`.
 
