@@ -12,6 +12,8 @@
   <img src="https://img.shields.io/badge/node-%3E%3D22.12-green" alt="Node 22.12 or newer">
 </p>
 
+MuxPay is for online shops that want to take crypto without holding it or building a checkout.
+
 ## What it does for merchants
 
 - **Sell in dollars.** Name a product and a price. The customer sees what that is in each accepted token.
@@ -68,7 +70,7 @@ sequenceDiagram
 | API | [Invoices, products, refunds, treasury, signed webhooks](docs/api.md) |
 | Agents | [x402 payments and MCP servers](docs/agents.md), with an on-chain spending budget |
 
-## Quick start
+## How to run
 
 You need Node 22.12 or newer, Rust with the `wasm32v1-none` target, and Stellar CLI 30.0.1 or newer. If `stellar` on your `PATH` is older, set `STELLAR_CLI` to the newer binary.
 
@@ -83,7 +85,7 @@ npm run dev     # dashboard and API
 
 Open [http://localhost:5173](http://localhost:5173) and sign in with a Stellar testnet wallet. Signing in is a free message signature. Then try your product's button in [Fern & Pine](examples/store), a one-page sample shop.
 
-`npm run demo` runs the whole payment, refund, conversion and agent flow on testnet and prints the transaction hashes. See [Contributing](CONTRIBUTING.md) for setup details and tests.
+`npm run demo` runs the whole payment, refund, conversion and agent flow on testnet and prints the transaction hashes. Contract IDs and past transactions are in [Testnet contracts and transaction evidence](docs/deployments.md). See [Contributing](CONTRIBUTING.md) for setup details and tests.
 
 ## Project layout
 
