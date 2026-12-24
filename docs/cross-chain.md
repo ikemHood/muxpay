@@ -16,11 +16,11 @@ Circle's forwarder cannot parse the muxed invoice address, so the transfer goes 
 
 CCTP uses six decimals and Stellar USDC uses seven, so the amount is rounded up. That remainder of at most 10 Stellar base units is not treated as an overpayment. USDC is already a dollar token, so nothing is converted.
 
-The checkout refuses to start a cross-chain payment when the invoice expires in under five minutes. A transfer credited after expiry does not mark a dollar invoice paid. It is recorded for manual reconciliation.
+The checkout refuses to start a cross-chain payment when the invoice expires in under five minutes. A transfer credited after expiry does not mark a dollar invoice paid. The checkout and the dashboard show it as late.
 
 ## API
 
-`POST /api/invoices/:id/crosschain` with `{ "sourceDomain": 26, "burnTxHash": "0x..." }` needs no authentication, because payers report their own transfers. It returns 202. The invoice detail shows each transfer as `attesting`, `delivering`, `delivered` or `failed`. The server stops waiting after 30 minutes if Circle has no record of the burn, and reporting it again restarts the check. At most 100 transfers can be in progress at once.
+`POST /api/invoices/:id/crosschain` with `{ "sourceDomain": 26, "burnTxHash": "0x..." }` needs no authentication, because payers report their own transfers. The server looks the transaction up on Arc first, so a made-up hash gets a 404 and takes no slot. It returns 202 for a real one. The invoice detail shows each transfer as `attesting`, `delivering`, `delivered` or `failed`. The server stops waiting after 30 minutes if Circle has no record of the burn, and reporting it again restarts the check. At most 100 transfers can be in progress at once.
 
 The server needs `RELAYER_SECRET`. `npm run setup` creates it.
 

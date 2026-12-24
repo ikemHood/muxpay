@@ -15,6 +15,10 @@ export interface Invoice {
   createdAt: number;
   expiresAt: number;
   metadata: Record<string, unknown>;
+  /** Your own order number, from the button or the API. A customer can change it, so check it against the price. */
+  reference?: string;
+  /** Money that arrived after a dollar invoice expired. It is in the vault but does not count as payment. */
+  latePayment?: "received" | "refunded";
   address: string;
   payUri: string;
 }
@@ -27,6 +31,8 @@ export interface Payment {
   amount: string;
   token: string;
   ledger: number;
+  /** Arrived after a dollar invoice expired, so it was not credited. */
+  late?: true;
 }
 
 export interface Refund {

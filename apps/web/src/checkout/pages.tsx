@@ -13,8 +13,8 @@ function tell(type: "ready" | "paid" | "close", invoiceId?: string) {
   if (window.parent !== window) window.parent.postMessage({ source: "muxpay", type, invoiceId }, "*");
 }
 
-const startCheckout = (productId: string) =>
-  api<{ invoiceId: string }>(`public/products/${encodeURIComponent(productId)}/checkout`, {});
+const startCheckout = (productId: string, reference?: string) =>
+  api<{ invoiceId: string }>(`public/products/${encodeURIComponent(productId)}/checkout`, { reference });
 
 export function PayPage({ id }: { id: string }) {
   const query = new URLSearchParams(window.location.search);
@@ -23,9 +23,9 @@ export function PayPage({ id }: { id: string }) {
   useEffect(() => { document.title = "Checkout | MuxPay"; }, []);
 
   async function restart() {
-    const { productId } = await api<InvoiceDetail>(`invoices/${id}`);
+    const { productId, reference } = await api<InvoiceDetail>(`invoices/${id}`);
     if (!productId) return window.location.reload();
-    navigate(`/pay/${(await startCheckout(productId)).invoiceId}`, true);
+    navigate(`/pay/${(await startCheckout(productId, reference)).invoiceId}`, true);
   }
 
   return <main className="pay-page">
@@ -35,19 +35,22 @@ export function PayPage({ id }: { id: string }) {
   </main>;
 }
 
+const orderKey = (productId: string, reference?: string) =>
+  `muxpay:checkout:${productId}${reference ? `:${reference}` : ""}`;
+
 /** Reopening the button continues an unfinished order, so a customer is never asked to pay it twice. */
-async function openOrder(productId: string) {
-  const key = `muxpay:checkout:${productId}`;
+async function openOrder(productId: string, reference?: string) {
+  const key = orderKey(productId, reference);
   const saved = storage.get(key);
   if (saved) {
     const order = await api<InvoiceDetail>(`invoices/${saved}`).catch(() => undefined);
     if (order?.productId === productId) {
       const open = (order.status === "pending" || order.status === "partial") && order.expiresAt - Date.now() > 5 * 60_000;
       const inFlight = order.status !== "refunded" && storage.get(`muxpay:burn:${saved}`);
-      if (open || inFlight || order.status === "paid" || order.status === "overpaid") return saved;
+      if (open || inFlight || order.latePayment === "received" || order.status === "paid" || order.status === "overpaid") return saved;
     }
   }
-  const { invoiceId } = await startCheckout(productId);
+  const { invoiceId } = await startCheckout(productId, reference);
   storage.set(key, invoiceId);
   return invoiceId;
 }
@@ -57,7 +60,8 @@ export function EmbedPage({ productId }: { productId: string }) {
   const [id, setId] = useState("");
   const [error, setError] = useState("");
   const [round, setRound] = useState(0);
-  const forget = () => storage.remove(`muxpay:checkout:${productId}`);
+  const reference = new URLSearchParams(window.location.search).get("reference") ?? undefined;
+  const forget = () => storage.remove(orderKey(productId, reference));
 
   useEffect(() => {
     document.title = "Checkout | MuxPay";
@@ -75,7 +79,7 @@ export function EmbedPage({ productId }: { productId: string }) {
       const found = await api<PublicProduct>(`public/products/${encodeURIComponent(productId)}`);
       if (!active) return;
       setProduct(found);
-      const invoiceId = await openOrder(productId);
+      const invoiceId = await openOrder(productId, reference);
       if (active) setId(invoiceId);
     })().catch((error) => {
       if (!active) return;

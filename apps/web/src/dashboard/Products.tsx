@@ -65,6 +65,7 @@ export function Snippet({ productId, merchantId }: { productId: string; merchant
     <pre tabIndex={0}><code>{snippet(productId)}</code></pre>
     <Copy className="btn dark" value={snippet(productId)} label="Copy snippet"
       onCopy={() => storage.set(snippetKey(merchantId), "1")} />
+    <p className="hint">Add <code>data-reference="your order number"</code> to see it next to the payment.</p>
   </div>;
 }
 

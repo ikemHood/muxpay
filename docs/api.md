@@ -29,20 +29,20 @@ A merchant has `id`, `address`, `name`, `vaultStatus` (`none`, `creating`, `read
 | `POST /api/products` | Yes | `{ name, description?, priceUsd }`. Returns 201 |
 | `POST /api/products/:id/archive` | Yes | Stop selling a product |
 | `GET /api/public/products/:id` | No | `{ id, name, description, priceUsd, merchantName }`. 404 if archived |
-| `POST /api/public/products/:id/checkout` | No | Rate limited. Returns 201 `{ invoiceId }`, a dollar invoice that expires in 30 minutes |
+| `POST /api/public/products/:id/checkout` | No | `{ reference? }`. Rate limited. Returns 201 `{ invoiceId }`, a dollar invoice that expires in 30 minutes |
 
 ## Invoices
 
 | Route | Auth | Purpose |
 | --- | --- | --- |
 | `POST /api/invoices` | Yes | Create an invoice |
-| `GET /api/invoices` | Yes | List your invoices |
+| `GET /api/invoices` | Yes | List your invoices. `?reference=` finds the ones for one order |
 | `GET /api/invoices/:id` | No | Invoice with payments, refunds, conversions and cross-chain transfers |
 | `GET /api/invoices/:id/x402` | No | [x402 payment](agents.md#x402) |
 | `POST /api/invoices/:id/crosschain` | No | [Report a burn on another chain](cross-chain.md#api) |
 | `POST /api/invoices/:id/refund` | Yes | Refund the customer |
 
-`POST /api/invoices` accepts `amount`, `token`, `description` and `expiresInSec`. Only `amount` is required for a token invoice. The default expiry is 24 hours.
+`POST /api/invoices` accepts `amount`, `token`, `description`, `reference` and `expiresInSec`. Only `amount` is required for a token invoice. The default expiry is 24 hours. `reference` is your own order number, up to 200 characters. On a product checkout it comes from the customer's browser, so compare the invoice's `amountUsd` and `productId` with your order before you ship.
 
 For a dollar invoice, send `currency` and `amountUsd`:
 
@@ -50,10 +50,10 @@ For a dollar invoice, send `currency` and `amountUsd`:
 curl https://HOST/api/invoices \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"currency":"USD","amountUsd":"5000000","description":"Order 1042"}'
+  -d '{"currency":"USD","amountUsd":"5000000","reference":"order-1042"}'
 ```
 
-The server stores one quote per accepted token. Quotes round up, to three decimals for amounts of 1 or more. The watcher credits any mix of quoted tokens at those rates for transfers that close before the invoice expires. Late transfers are recorded in the payment history for reconciliation but not credited. The invoice's `amount` and `paidAmount` are dollars. Each payment and webhook amount stays in the transferred token's base units. Dollar invoices return the original `quotes` and the remaining `dueQuotes`.
+The server stores one quote per accepted token. Quotes round up, to three decimals for amounts of 1 or more. The watcher credits any mix of quoted tokens at those rates for transfers that close before the invoice expires. Later transfers are not credited. They appear in `payments` with `late: true`, and the invoice's `latePayment` is `received` until they are refunded, then `refunded`. The invoice's `amount` and `paidAmount` are dollars. Each payment and webhook amount stays in the transferred token's base units. Dollar invoices return the original `quotes` and the remaining `dueQuotes`.
 
 Invoice details also include `merchantName`, `vault`, `productId` for product checkouts, and `payUri`, the hosted checkout URL.
 

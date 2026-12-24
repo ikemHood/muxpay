@@ -10,14 +10,17 @@ import type { Data } from "./Dashboard";
 
 const PAGE = 20;
 
+/** Late payments count for nothing on the invoice, but the money is in the vault. */
+const received = (invoice: Invoice) => invoice.paidAmount !== "0" || Boolean(invoice.latePayment);
+
 /** The list has no payment details, so fetch them for paid rows and again when a row changes. */
 function useDetails(invoices: Invoice[], changes: unknown[]) {
   const [details, setDetails] = useState<Record<string, InvoiceDetail>>({});
   const fetched = useRef<Record<string, string>>({});
   useEffect(() => {
     for (const invoice of invoices) {
-      if (invoice.paidAmount === "0") continue;
-      const state = `${invoice.status}:${invoice.paidAmount}:${invoice.refundedAmount}`;
+      if (!received(invoice)) continue;
+      const state = `${invoice.status}:${invoice.paidAmount}:${invoice.refundedAmount}:${invoice.latePayment}`;
       const converting = details[invoice.id]?.conversions.some(({ status }) => status === "pending");
       if (fetched.current[invoice.id] === state && !converting) continue;
       fetched.current[invoice.id] = state;
@@ -40,7 +43,7 @@ export function Payments({ merchant, health, invoices }: Data) {
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const [open, setOpen] = useState("");
-  const matching = (invoices ?? []).filter((invoice) => all || invoice.paidAmount !== "0");
+  const matching = (invoices ?? []).filter((invoice) => all || received(invoice));
   const rows = matching.slice(0, limit);
   const details = useDetails(rows, [invoices, all, limit]);
 
@@ -60,15 +63,15 @@ export function Payments({ merchant, health, invoices }: Data) {
         </tr></thead>
         <tbody>{rows.map((invoice) => {
           const detail = details[invoice.id];
-          const unpaid = invoice.paidAmount === "0";
+          const unpaid = !received(invoice);
           return <tr key={invoice.id} onClick={() => setOpen(invoice.id)}>
             <th scope="row">
               <button type="button" aria-haspopup="dialog">{invoice.description || "Order"}</button>
-              <small>{shortDate(invoice.createdAt)}</small>
+              <small>{invoice.reference && <>{invoice.reference} · </>}{shortDate(invoice.createdAt)}</small>
             </th>
             <td data-label="Amount">{invoiceAmount(invoice, invoice.amount, health?.settlement)}</td>
             <td data-label="Paid with">{unpaid ? "—" : detail ? paidWith(detail, health?.settlement) : "…"}</td>
-            <td data-label="Status"><Status status={invoice.status} /></td>
+            <td data-label="Status"><Status status={invoice.status} late={invoice.latePayment} /></td>
             <td data-label="Converted">{unpaid ? "—" : detail ? converted(detail) : "…"}</td>
           </tr>;
         })}</tbody>
@@ -82,6 +85,7 @@ export function Payments({ merchant, health, invoices }: Data) {
 const conversionReasons: Record<string, string> = {
   PoolPriceDeviates: "the pool price is too far from the market",
   PriceGuardRejected: "the price sources don't agree or are out of date",
+  BalanceShort: "your vault holds less than your customers paid in",
   RouterRejected: "the pool could not quote a price",
 };
 
@@ -93,8 +97,12 @@ export function PaymentDetail({ id, merchant, health, onClose }: {
   const settlement = health?.settlement;
   return <Dialog side title={invoice?.description || "Order"} onClose={onClose}>
     {!invoice ? <>{order.error ? <p className="notice" role="alert">{order.error}</p> : <Spinner label="Loading order…" />}</> : <>
-      <div className="row"><Status status={invoice.status} /><span className="muted">{shortDate(invoice.createdAt)}</span></div>
+      <div className="row"><Status status={invoice.status} late={invoice.latePayment} /><span className="muted">{shortDate(invoice.createdAt)}</span></div>
+      {invoice.latePayment === "received" && <p className="notice" role="status">{invoice.status === "expired"
+        ? "This customer paid after the checkout expired, when the price was no longer held, so the order isn't marked as paid. The money is in your vault. Refund it, or keep it and ship the order."
+        : "An extra payment arrived after this checkout expired. It isn't counted below, but the money is in your vault."}</p>}
       <dl className="facts">
+        {invoice.reference && <div><dt>Your reference</dt><dd>{invoice.reference}</dd></div>}
         <div><dt>Order amount</dt><dd>{invoiceAmount(invoice, invoice.amount, settlement)}</dd></div>
         <div><dt>Received</dt><dd>{invoiceAmount(invoice, invoice.paidAmount, settlement)}</dd></div>
         <div><dt>Refunded</dt><dd>{invoiceAmount(invoice, invoice.refundedAmount, settlement)}</dd></div>
@@ -106,12 +114,13 @@ export function PaymentDetail({ id, merchant, health, onClose }: {
           <b>{tokenAmount(payment.amount, payment.token, settlement)}</b>
           <span className="muted">{fromArc(invoice, payment.txHash) ? "From Arc, through Circle" : `From ${shortAddress(payment.from)}`}</span>
         </div>
+        {payment.late && <p className="hint">Arrived after the checkout expired.</p>}
         {invoice.conversions.filter(({ paymentTxHash }) => paymentTxHash === payment.txHash).map((conversion, index) =>
           <p key={index} className="hint">
             {conversion.status === "succeeded" && conversion.amountOut && conversion.outputToken
               ? <>Converted to {tokenAmount(conversion.amountOut, conversion.outputToken, settlement)}. <a href={txExplorer + conversion.txHash} target="_blank" rel="noreferrer">View conversion</a></>
               : conversion.status === "skipped"
-                ? conversion.reason === "ConvertedManually" ? "Converted by hand from your balance."
+                ? conversion.reason === "ConvertedManually" ? "Converted or withdrawn by hand from your balance."
                   : conversion.reason === "Refunded" ? "Refunded before it was converted." : "Check this conversion on the explorer."
                 : conversion.reason ? `Waiting to convert: ${conversionReasons[conversion.reason] ?? "the last attempt failed"}. Trying again automatically.`
                 : "Converting to dollars…"}

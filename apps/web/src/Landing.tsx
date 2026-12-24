@@ -73,16 +73,16 @@ export function Landing() {
       <ol className="steps">
         <li><div className="card-art product"><span>House blend, 250 g</span><b>$14.00</b></div>
           <h3>Add a product</h3><p>Name it and set your price in dollars.</p></li>
-        <li><div className="card-art"><code>&lt;script src="…/embed.js"<br />&nbsp;&nbsp;data-product="house-blend"&gt;<br />&lt;/script&gt;</code></div>
-          <h3>Paste one line</h3><p>Add it to your site and the button appears. The whole checkout is done for you.</p></li>
+        <li><div className="card-art"><code>&lt;script src="…/embed.js"<br />&nbsp;&nbsp;data-product="prod_…"<br />&nbsp;&nbsp;data-reference="1042"&gt;<br />&lt;/script&gt;</code></div>
+          <h3>Paste one line</h3><p>Add it to your site and the button appears. Pass your order number and we keep it with the payment.</p></li>
         <li><div className="card-art balance"><small>Balance</small><b>$14.00</b><span>Order 1042 paid</span></div>
-          <h3>Get paid</h3><p>Every sale shows up in your dashboard, matched to its order. The money is yours to withdraw whenever you want.</p></li>
+          <h3>Get paid</h3><p>Every sale shows up in your dashboard, matched to its order. Withdraw the money or refund a customer from there, whenever you want.</p></li>
       </ol>
     </section>
 
     <section id="price" className="band ink">
-      <div><h2>XLM drops 10% overnight. You still have your $14.</h2>
-        <p>When a customer pays in XLM, MuxPay swaps it for dollars within seconds. It checks the rate first and holds off if the price is bad.</p></div>
+      <div><h2>XLM drops 10% overnight. Your dollars don't.</h2>
+        <p>When a customer pays in XLM, MuxPay swaps it for dollars within seconds. It checks the rate first and holds off if the price is bad, then tries again.</p></div>
       <div className="quotes">
         <p>A customer pays $14.00 in XLM</p>
         <div className="quote good"><span>Fair rate</span><b>$13.92</b><em>Swapped</em></div>
@@ -101,8 +101,8 @@ export function Landing() {
     <section id="developers" className="band sky">
       <div><h2>Build your own checkout</h2>
         <p>Create a payment with one API call and see when it clears. AI agents can pay you too, within the spending limit their owner sets.</p>
-        <a className="button dark" href={repo}>Read the docs</a></div>
-      <pre><code>{`curl https://your-muxpay.example/api/invoices \\
+        <a className="button dark" href={`${repo}/blob/main/docs/api.md`}>Read the docs</a></div>
+      <pre><code>{`curl ${window.location.origin}/api/invoices \\
   -H "Authorization: Bearer $API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"currency": "USD",
@@ -112,7 +112,7 @@ export function Landing() {
 
     <section className="band closing"><h2>Make your first sale today</h2><a className="button dark" href="/dashboard">Start selling</a></section>
 
-    <footer className="band"><Logo /><span className="live">Live on testnet</span>
+    <footer className="band"><Logo /><span className="live">Live on Stellar testnet, where dollars are a test token</span>
       <a href={repo}>GitHub</a><a href="/dashboard">Dashboard</a></footer>
   </div>;
 }

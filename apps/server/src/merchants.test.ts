@@ -224,6 +224,23 @@ describe("tenants", () => {
     }
   });
 
+  it("keeps the merchant's order reference and finds invoices by it", async () => {
+    const [a, b] = [await merchant(10), await merchant(11)];
+    const { id } = await (await post("/api/products", { name: "Mug", priceUsd: "140000000" }, a.cookie)).json();
+    const checkout = (body?: object) => post(`/api/public/products/${id}/checkout`, body);
+    const { invoiceId } = await (await checkout({ reference: "order-1042" })).json();
+    await checkout();
+    for (const reference of [7, "x".repeat(201)]) expect((await checkout({ reference })).status).toBe(400);
+    const direct = await (await post("/api/invoices", { amount: "1", reference: "it's 5% & more" }, a.cookie)).json();
+    expect(await (await app.request(`/api/invoices/${invoiceId}`)).json()).toMatchObject({ reference: "order-1042" });
+    const find = async (reference: string, headers: Record<string, string>) =>
+      (await (await app.request(`/api/invoices?reference=${encodeURIComponent(reference)}`, { headers })).json()).map((row: { id: string }) => row.id);
+    expect(await find("order-1042", a.cookie)).toEqual([invoiceId]);
+    expect(await find("it's 5% & more", a.cookie)).toEqual([direct.id]);
+    expect(await find("order", a.cookie)).toEqual([]);
+    expect(await find("order-1042", b.cookie)).toEqual([]);
+  });
+
   it("only counts a payment that arrived in the invoice's own vault", async () => {
     const [a, b] = [await merchant(10), await merchant(11)];
     const invoice = await (await post("/api/invoices", { amount: "100" }, a.cookie)).json();
@@ -404,6 +421,24 @@ describe("refunds", () => {
       expect(await detail(id)).toMatchObject({ status: "refunded", conversions: [{ status: "skipped", reason: "Refunded" }] });
     });
 
+    it("reports a late payment, keeps it out of conversion and lets the merchant return it", async () => {
+      const a = await merchant(10);
+      const id = sale(a);
+      const listed = async () => (await (await app.request("/api/invoices", { headers: a.cookie })).json())[0];
+      expect(await listed()).not.toHaveProperty("latePayment");
+      database.prepare("UPDATE invoices SET expires_at = ?").run(Date.now() - 1);
+      pay(id, a.vault, 400n);
+      expect(await detail(id)).toMatchObject({
+        status: "expired", paidAmount: "0", latePayment: "received", payments: [{ amount: "400", late: true }],
+      });
+      expect(await listed()).toMatchObject({ latePayment: "received" });
+      expect(store.nextConversion()).toBeUndefined();
+      const result = await (await refund(id, a)).json();
+      expect(call(result.unsignedXdr)).toEqual([a.vault, "refund", a.key.publicKey(), XLM, payer, 400n, BigInt(id)]);
+      await settle();
+      expect(await detail(id)).toMatchObject({ status: "expired", latePayment: "refunded" });
+    });
+
     it("converts the payment after all when the refund is never signed", async () => {
       const a = await merchant(10);
       const id = sale(a);
@@ -510,15 +545,21 @@ describe("vault creation", () => {
   });
 
   it("limits new vaults per hour and reports when creation is not configured", async () => {
-    for (let i = 0; i < 10; i++) {
-      await merchant(20 + i);
-      app = createApi(store, config, vi.fn()); // A fresh sign-in rate limit.
-    }
+    app = createApi(store, { ...config, trustProxy: true }, vi.fn());
+    const from = (address: string, headers: Record<string, string>, name = "Shop") =>
+      post("/api/me", { name }, { ...headers, "X-Forwarded-For": address });
+    for (let i = 0; i < 5; i++) expect((await from("1.1.1.1", (await signIn()).cookie)).status).toBe(200);
     const account = await signIn();
-    expect((await post("/api/me", { name: "Late" }, account.cookie)).status).toBe(429);
+    expect((await from("1.1.1.1", account.cookie, "Late")).status).toBe(429);
     expect(store.merchant(account.id)).toMatchObject({ vaultStatus: "none", name: "" });
+    // One visitor cannot use up everyone else's turn, but there is a limit for all of them together.
+    expect((await from("2.2.2.2", account.cookie)).status).toBe(200);
+    database.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 94)
+      INSERT INTO merchants (id, requested_at, created_at) SELECT 'm' || i, ?, 0 FROM n`).run(Date.now());
+    const last = await signIn();
+    expect((await from("3.3.3.3", last.cookie)).status).toBe(429);
     app = createApi(store, { ...config, vaultDeploy: undefined }, vi.fn());
-    expect((await post("/api/me", { name: "Late" }, account.cookie)).status).toBe(503);
+    expect((await post("/api/me", { name: "Late" }, last.cookie)).status).toBe(503);
   });
 
   it("runs locked jobs one at a time, even after one fails", async () => {

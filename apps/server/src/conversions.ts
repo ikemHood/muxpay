@@ -25,8 +25,12 @@ export function makeConversions(server: rpc.Server, store: Store, treasury: Trea
     const row = store.nextConversion();
     if (!row) return;
     if (row.txHash) return settle(row);
-    if (await treasury.balance(row.vault, row.token) < BigInt(row.amount)) {
-      return store.skipConversion(row.eventId, "ConvertedManually");
+    const balance = await treasury.balance(row.vault, row.token);
+    if (balance < BigInt(row.amount)) return store.skipConversion(row.eventId, "ConvertedManually");
+    // Some of the money was withdrawn. Withdrawals take the oldest deposits first, so later customers' money stays theirs.
+    if (balance < BigInt(row.amount) + store.laterDeposits(row)) {
+      // Look twice: this node may not have seen the newest deposit yet.
+      return row.attempts ? store.skipConversion(row.eventId, "ConvertedManually") : store.retryConversion(row, "BalanceShort");
     }
     let signed: ConversionRow | undefined;
     try {

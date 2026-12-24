@@ -2,7 +2,7 @@ import { Address, Contract, FeeBumpTransaction, Networks, TransactionBuilder, na
 import type { Keypair } from "@stellar/stellar-sdk";
 import type { TransferEvent } from "@muxpay/sdk";
 import {
-  ARC_DOMAIN, CCTP_FORWARDER, CCTP_TRANSMITTER, forwarderBytes32, hexToBytes, IRIS_API, parseCctpMessage, STELLAR_DOMAIN,
+  ARC_DOMAIN, ARC_RPC, ARC_TOKEN_MESSENGER, CCTP_FORWARDER, CCTP_TRANSMITTER, forwarderBytes32, hexToBytes, IRIS_API, parseCctpMessage, STELLAR_DOMAIN,
 } from "@muxpay/sdk/cctp";
 import { prepare, simulate, submit } from "@muxpay/sdk/stellar";
 import type { CrossChainTransfer } from "@muxpay/sdk/types";
@@ -42,23 +42,46 @@ export async function deliveredInvoice(server: rpc.Server, vault: string, paymen
   }
 }
 
+/** Whether an Arc transaction burned USDC through Circle. Undefined while Arc has no record of it. */
+async function isBurn(hash: string): Promise<boolean | undefined> {
+  const response = await fetch(ARC_RPC, {
+    method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getTransactionReceipt", params: [hash] }),
+  });
+  const body = await response.json() as { result?: { status: string; logs: { address: string }[] } | null };
+  if (body.result === undefined) throw new Error(`Arc returned HTTP ${response.status} without a receipt`);
+  return body.result ? body.result.status === "0x1" &&
+    body.result.logs.some(({ address }) => address.toLowerCase() === ARC_TOKEN_MESSENGER.toLowerCase()) : undefined;
+}
+
 /** Completes transfers that payers burned on another chain. The watcher credits them when they arrive. */
 export function makeCrossChain(server: rpc.Server, store: Store, relayer: Keypair, lock = makeLock()) {
   const bytes = (value: Uint8Array) => nativeToScVal(value, { type: "bytes" });
 
-  function register(invoiceId: string, sourceDomain: unknown, burn: unknown): CrossChainTransfer {
+  async function register(invoiceId: string, sourceDomain: unknown, burn: unknown): Promise<CrossChainTransfer> {
     if (sourceDomain !== ARC_DOMAIN || typeof burn !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(burn)) {
       throw new CrossChainError("Supply a supported sourceDomain and a burn transaction hash", 400);
     }
     if (!store.invoice(invoiceId)) throw new CrossChainError("Invoice not found", 404);
     const burnTxHash = burn.toLowerCase();
     // Rows are per invoice, so nobody can block a payment by claiming its burn for a different invoice first.
-    const existing = store.transfer(sourceDomain, burnTxHash, invoiceId);
-    if ((!existing || existing.status === "failed") && store.openTransfers() >= MAX_OPEN) {
+    const saved = () => store.crossChain(invoiceId).find((transfer) => transfer.burnTxHash === burnTxHash);
+    const existing = saved();
+    if (existing && existing.status !== "failed") return existing;
+    // Only a real burn may take a slot, so made-up hashes cannot crowd out customers. If Arc is down, let Circle decide.
+    const burned = await isBurn(burnTxHash).catch((error) => {
+      console.warn(`Could not check burn ${burnTxHash} on Arc:`, error instanceof Error ? error.message : error);
+      return true;
+    });
+    if (burned === undefined) throw new CrossChainError("Arc has no record of this transaction yet. Try again shortly", 404);
+    if (burned && store.openTransfers() >= MAX_OPEN) {
       throw new CrossChainError("Too many transfers in progress. Try again shortly", 429);
     }
     store.saveTransfer(sourceDomain, burnTxHash, invoiceId);
-    return store.crossChain(invoiceId).find((transfer) => transfer.burnTxHash === burnTxHash)!;
+    if (!burned) {
+      store.updateTransfer({ sourceDomain, burnTxHash, invoiceId }, "failed", null, "This transaction did not send USDC through Circle");
+    }
+    return saved()!;
   }
 
   async function deliver(row: TransferRow) {

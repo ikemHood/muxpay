@@ -5,7 +5,7 @@ import { USDC, XLM } from "@muxpay/sdk/network";
 import type { Health, InvoiceDetail, LockedQuote } from "@muxpay/sdk/types";
 import { api, errorMessage } from "../api";
 import { CrossChainPayment } from "../CrossChainPayment";
-import { decimalAmount, invoiceAmount, txExplorer } from "../format";
+import { decimalAmount, invoiceAmount, tokenAmount, txExplorer } from "../format";
 import { storage } from "../storage";
 import { Copy, Spinner, usePoll } from "../ui";
 
@@ -151,7 +151,7 @@ export function Checkout({ id, initialMethod = "", onPaid, onDone, onRestart }: 
   }
 
   if (settled) {
-    const hash = invoice.payments.at(-1)?.txHash;
+    const hash = invoice.payments.filter((payment) => !payment.late).at(-1)?.txHash;
     return <Shell merchant={invoice.merchantName} title={title}>
       <div className="paid-state" role="status">
         <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="30" /><path d="m19 33 9 9 18-19" /></svg>
@@ -163,14 +163,23 @@ export function Checkout({ id, initialMethod = "", onPaid, onDone, onRestart }: 
     </Shell>;
   }
 
+  const late = invoice.payments.filter((payment) => payment.late);
+  const lateTotal = late.map(({ amount, token }) => tokenAmount(amount, token, health.settlement)).join(" and ");
   const unconfirmed = !crossChainSent && invoice.crossChain.some(({ status }) => status === "attesting");
 
   return <Shell merchant={invoice.merchantName} title={title} price={price}>
     {invoice.status === "refunded" && <p className="notice" role="status">This order was refunded.</p>}
-    {!canPay && !crossChainSent && !paymentHash && invoice.status !== "refunded" && <div className="stack" role="status">
-      <p className="notice">This checkout expired{invoice.paidAmount !== "0"
-        ? ` with ${invoiceAmount(invoice, invoice.paidAmount, health.settlement)} received. Contact ${invoice.merchantName} about it.`
-        : ". Nothing was charged."}</p>
+    {late.length > 0 && invoice.status !== "refunded" && <div className="stack" role="status">
+      <p className="notice">{invoice.latePayment === "refunded"
+        ? `Your payment of ${lateTotal} arrived after this checkout expired, and ${invoice.merchantName} sent it back.`
+        : `We received ${lateTotal}, but after this checkout expired, so the order isn't paid. Don't pay again. Contact ${invoice.merchantName} to get your money back.`}</p>
+      <a href={txExplorer + late.at(-1)!.txHash} target="_blank" rel="noreferrer">View the payment</a>
+      {onRestart && <button className="btn ghost" type="button" onClick={onRestart}>Start a new checkout</button>}
+    </div>}
+    {!canPay && !late.length && !crossChainSent && !paymentHash && invoice.status !== "refunded" && <div className="stack" role="status">
+      <p className="notice">{invoice.paidAmount !== "0"
+        ? `This checkout expired with ${invoiceAmount(invoice, invoice.paidAmount, health.settlement)} received. Contact ${invoice.merchantName} about it.`
+        : "This checkout expired. If you already sent a payment, don't pay again. It will show here once it arrives."}</p>
       {onRestart && invoice.paidAmount === "0" && <button className="btn primary big" type="button" onClick={onRestart}>Start again</button>}
     </div>}
     {canPay && invoice.paidAmount !== "0" && <p className="notice" role="status">
@@ -215,7 +224,7 @@ export function Checkout({ id, initialMethod = "", onPaid, onDone, onRestart }: 
         </button>}
     </>}
 
-    {paymentHash && <div className="progress-box" role="status">
+    {paymentHash && !late.length && <div className="progress-box" role="status">
       <strong>Payment sent. Confirming…</strong>
       <ol className="progress"><li className="done">Sent</li><li className="active">Confirmed</li></ol>
       <a href={txExplorer + paymentHash} target="_blank" rel="noreferrer">View the payment</a>

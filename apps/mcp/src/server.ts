@@ -99,7 +99,8 @@ export function makeMcp(env: NodeJS.ProcessEnv) {
     }
     server.registerTool("create_invoice", {
       description: "Create a token invoice or lock USD quotes for the accepted tokens.",
-      inputSchema: { amount, token: asset.optional(), currency: z.literal("USD").optional(), description: z.string().max(1000).optional() },
+      inputSchema: { amount, token: asset.optional(), currency: z.literal("USD").optional(), description: z.string().max(1000).optional(),
+        reference: z.string().max(200).optional().describe("Your own order number") },
       annotations: { readOnlyHint: false, destructiveHint: false },
     }, (args) => tool(async () => invoiceData(await api<InvoiceDetail>("/api/invoices", {
       ...args, ...(args.currency ? { amountUsd: toUnits(args.amount) } : { amount: toUnits(args.amount) }),

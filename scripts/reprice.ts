@@ -13,8 +13,8 @@ const server = testnet();
 const owner = Keypair.fromSecret(OPERATOR_SECRET);
 await repriceDemoPool(server, owner, { pair: DEMO_PAIR_ID, settlement: SETTLEMENT_TOKEN, guard: PRICE_GUARD_ID });
 
-// A $14 sale is about 120 XLM. In a shallow pool that moves the price enough for the guard to refuse it.
-const DEPTH = 40_000n * 10_000_000n;
+// A $100 sale is about 860 XLM. In a shallow pool that moves the price enough for the guard to refuse it.
+const DEPTH = 250_000n * 10_000_000n;
 const pair = new Contract(DEMO_PAIR_ID);
 const read = async (fn: string) => scValToNative(await simulate(server, pair.call(fn)));
 const reserves = await read("get_reserves") as [bigint, bigint];

@@ -19,6 +19,13 @@ import { RefundError } from "./refunds";
 // Short, so the locked XLM rate cannot be gamed.
 const CHECKOUT_SECONDS = 30 * 60;
 
+/** A merchant's order number: undefined when absent, null when invalid. */
+function readReference(value: unknown) {
+  if (value === undefined || value === null || value === "") return undefined;
+  return typeof value === "string" && value.length <= 200 ? value : null;
+}
+const badReference = "Reference must be text of up to 200 characters";
+
 function validId(id: string) {
   return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= (1n << 63n) - 1n;
 }
@@ -34,11 +41,14 @@ export function createApi(
   const app = new Hono<AppEnv>();
   const merchantOnly = requireMerchant(store, config);
   const serialize = (c: Context, row: InvoiceRow): Invoice => {
-    const { merchantId, productId: _productId, ...invoice } = row;
+    const { merchantId, productId: _productId, latePayment, ...invoice } = row;
+    const metadata = JSON.parse(row.metadata) as Invoice["metadata"] & { reference?: string };
     const usd = store.usdInvoice(row.id);
     return {
       ...invoice,
-      metadata: JSON.parse(row.metadata),
+      metadata,
+      ...(metadata.reference && { reference: metadata.reference }),
+      ...(latePayment && { latePayment }),
       address: invoiceAddress(store.merchant(merchantId)!.vault!, BigInt(row.id)),
       payUri: new URL(`/pay/${row.id}`, publicOrigin(c, config)).href,
       ...(usd && {
@@ -108,9 +118,11 @@ export function createApi(
         expiresInSec < 1 || expiresInSec > 31_536_000) {
       return c.json({ error: "Description exceeds 1,000 characters or expiration is outside 1 to 31,536,000 seconds" }, 400);
     }
+    const reference = readReference(body.reference);
+    if (reference === null) return c.json({ error: badReference }, 400);
     try {
       const quotes = body.currency === "USD" ? await lockQuotes(amount) : undefined;
-      const { id } = store.create(amount, token, description, expiresInSec, quotes, merchant.id);
+      const { id } = store.create(amount, token, description, expiresInSec, quotes, merchant.id, null, reference);
       return c.json(serialize(c, store.invoice(id)!), 201);
     } catch (error) {
       return treasuryFailure(c, error);
@@ -119,7 +131,7 @@ export function createApi(
 
   app.get("/api/invoices", merchantOnly, (c) => {
     store.expire();
-    return c.json(store.invoices(c.var.merchant.id).map((row) => serialize(c, row)));
+    return c.json(store.invoices(c.var.merchant.id, c.req.query("reference")).map((row) => serialize(c, row)));
   });
 
   app.get("/api/invoices/:id/x402", (c) => {
@@ -146,13 +158,13 @@ export function createApi(
   });
 
   // Payers report their own cross-chain transfers from the checkout, which has no API key.
-  app.post("/api/invoices/:id/crosschain", async (c) => {
+  app.post("/api/invoices/:id/crosschain", rateLimit(config, 30, 300), async (c) => {
     if (!crossChain) return c.json({ error: "Cross-chain payments are disabled" }, 503);
     const { id } = c.req.param();
     if (!validId(id)) return c.json({ error: "Invoice not found" }, 404);
     const body = await readBody(c);
     try {
-      return c.json(crossChain.register(id, body?.sourceDomain, body?.burnTxHash), 202);
+      return c.json(await crossChain.register(id, body?.sourceDomain, body?.burnTxHash), 202);
     } catch (error) {
       if (error instanceof CrossChainError) return c.json({ error: error.message }, error.status);
       throw error;
@@ -261,9 +273,11 @@ export function createApi(
     if (!vaultOf(store.merchant(found.merchantId)!)) {
       return c.json({ error: "This merchant cannot take payments yet" }, 409);
     }
+    const reference = readReference((await readBody(c))?.reference);
+    if (reference === null) return c.json({ error: badReference }, 400);
     try {
       const { id } = store.create(found.priceUsd, defaultToken, found.name, CHECKOUT_SECONDS,
-        await lockQuotes(found.priceUsd), found.merchantId, found.id);
+        await lockQuotes(found.priceUsd), found.merchantId, found.id, reference);
       return c.json({ invoiceId: id }, 201);
     } catch (error) {
       return treasuryFailure(c, error);

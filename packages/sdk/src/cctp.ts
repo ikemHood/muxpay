@@ -6,6 +6,7 @@ export const CCTP_TRANSMITTER = "CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHC
 export const IRIS_API = "https://iris-api-sandbox.circle.com";
 export const STELLAR_DOMAIN = 27;
 export const ARC_DOMAIN = 26;
+export const ARC_RPC = "https://rpc.testnet.arc.io";
 export const ARC_USDC = "0x3600000000000000000000000000000000000000";
 export const ARC_TOKEN_MESSENGER = "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA";
 

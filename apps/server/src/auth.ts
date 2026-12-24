@@ -13,30 +13,41 @@ export type AppEnv = { Variables: { merchant: MerchantRow } };
 const COOKIE = "muxpay_session";
 const SESSION_MS = 7 * 86_400_000;
 const CHALLENGE_MS = 5 * 60_000;
-const VAULTS_PER_HOUR = 10;
+const HOUR_MS = 3_600_000;
+// Each vault costs the server a deployment, so there is a limit for everyone together as well.
+const VAULTS_PER_HOUR = 100;
+const VAULTS_PER_CLIENT = 5;
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
 const hashed = (secret: string) => sha256(secret).toString("hex");
 
-/** Fixed one-minute window, held in memory: a limit per client address and one for everyone together. */
-export function rateLimit(config: Config, perClient: number, total: number): MiddlewareHandler {
+/** Fixed window, held in memory: a limit per client address and one for everyone together. Counts the request if allowed. */
+function makeLimiter(config: Config, perClient: number, total: number, windowMs: number) {
   const counts = new Map<string, number>();
   let count = 0;
   let resetsAt = 0;
-  return async (c, next) => {
+  return (c: Context) => {
     if (Date.now() >= resetsAt) {
       counts.clear();
       count = 0;
-      resetsAt = Date.now() + 60_000;
+      resetsAt = Date.now() + windowMs;
     }
     // Only the entry added by the trusted proxy, the last one, cannot be forged by the client.
     const forwarded = config.trustProxy
       ? c.req.header(config.clientIpHeader ?? "x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
     const client = forwarded || (c.env as { incoming?: IncomingMessage } | undefined)?.incoming?.socket.remoteAddress || "local";
     const used = counts.get(client) ?? 0;
-    if (used >= perClient || count >= total) return c.json({ error: "Too many requests. Try again in a minute" }, 429);
+    if (used >= perClient || count >= total) return false;
     counts.set(client, used + 1);
     count++;
+    return true;
+  };
+}
+
+export function rateLimit(config: Config, perClient: number, total: number): MiddlewareHandler {
+  const allow = makeLimiter(config, perClient, total, 60_000);
+  return async (c, next) => {
+    if (!allow(c)) return c.json({ error: "Too many requests. Try again in a minute" }, 429);
     await next();
   };
 }
@@ -90,6 +101,7 @@ export async function readBody(c: Context, optional = false): Promise<Record<str
 export function accountRoutes(app: Hono<AppEnv>, store: Store, config: Config) {
   const merchantOnly = requireMerchant(store, config);
   const limit = rateLimit(config, 20, 300);
+  const allowVault = makeLimiter(config, VAULTS_PER_CLIENT, Infinity, HOUR_MS);
   // A sign-in from another site would put the visitor into someone else's account.
   const ownPagesOnly: MiddlewareHandler = async (c, next) => {
     if (c.req.header("Origin") !== undefined && !sameOrigin(c, config)) {
@@ -157,7 +169,7 @@ export function accountRoutes(app: Hono<AppEnv>, store: Store, config: Config) {
     const { id, vaultStatus } = c.var.merchant;
     if (vaultStatus === "none" || vaultStatus === "failed") {
       if (!config.vaultDeploy) return c.json({ error: "Vault creation is not configured on this server" }, 503);
-      if (!store.requestVault(id, VAULTS_PER_HOUR)) {
+      if (!allowVault(c) || !store.requestVault(id, VAULTS_PER_HOUR)) {
         return c.json({ error: "Too many new vaults in the last hour. Try again later" }, 429);
       }
     }

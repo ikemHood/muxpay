@@ -1,4 +1,4 @@
-/* MuxPay checkout button. <script src="https://HOST/embed.js" data-product="prod_..."></script> */
+/* MuxPay checkout button. <script src="https://HOST/embed.js" data-product="prod_..." data-reference="order-1042"></script> */
 (() => {
   const script = document.currentScript;
 
@@ -6,7 +6,7 @@
     const origin = new URL(script.src).origin;
     const checkouts = new Map();
 
-    function build(product) {
+    function build(key, product, reference) {
       const host = document.createElement("div");
       const root = host.attachShadow({ mode: "open" });
       root.innerHTML = `<style>
@@ -25,18 +25,19 @@
         <p role="status">Loading checkout&hellip;</p>
         <iframe title="MuxPay checkout" allow="clipboard-write"></iframe>
       </dialog>`;
-      const checkout = { host, dialog: root.querySelector("dialog"), frame: root.querySelector("iframe"), status: root.querySelector("p") };
-      checkout.frame.src = `${origin}/embed/${encodeURIComponent(product)}`;
+      const checkout = { key, host, dialog: root.querySelector("dialog"), frame: root.querySelector("iframe"), status: root.querySelector("p") };
+      checkout.frame.src = `${origin}/embed/${encodeURIComponent(product)}${reference ? `?reference=${encodeURIComponent(reference)}` : ""}`;
       root.querySelector("button").addEventListener("click", () => close(checkout));
       checkout.dialog.addEventListener("close", () => closed(checkout));
       document.body.append(host);
       return checkout;
     }
 
-    function open({ product }) {
+    function open({ product, reference }) {
       if (!product) return;
-      let checkout = checkouts.get(product);
-      if (!checkout) checkouts.set(product, checkout = build(product));
+      const key = JSON.stringify([product, reference]);
+      let checkout = checkouts.get(key);
+      if (!checkout) checkouts.set(key, checkout = build(key, product, reference));
       if (checkout.dialog.open) return;
       checkout.opener = document.activeElement;
       checkout.overflow = document.documentElement.style.overflow;
@@ -54,7 +55,7 @@
       // An unfinished checkout is only hidden, so a payment in progress is not lost.
       if (checkout.paid) {
         checkout.host.remove();
-        for (const [product, item] of checkouts) if (item === checkout) checkouts.delete(product);
+        checkouts.delete(checkout.key);
       }
     }
 
@@ -68,7 +69,7 @@
       else if (type === "paid" && !checkout.paid) {
         checkout.paid = true;
         // For the page's interface only. Confirm the order on your server before fulfilling it.
-        window.dispatchEvent(new CustomEvent("muxpay:paid", { detail: { invoiceId } }));
+        window.dispatchEvent(new CustomEvent("muxpay:paid", { detail: { invoiceId, reference: JSON.parse(checkout.key)[1] ?? undefined } }));
       }
     });
 
@@ -87,7 +88,7 @@
   </style><button type="button" part="button" aria-haspopup="dialog"></button>`;
   const button = root.querySelector("button");
   button.textContent = script.dataset.label || "Pay with crypto";
-  button.addEventListener("click", () => window.MuxPay.open({ product }));
+  button.addEventListener("click", () => window.MuxPay.open({ product, reference: script.dataset.reference }));
   // A script in <head> has nowhere visible to put a button.
   if (script.parentNode === document.head) document.addEventListener("DOMContentLoaded", () => document.body.append(host));
   else script.after(host);

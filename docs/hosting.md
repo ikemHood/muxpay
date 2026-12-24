@@ -26,4 +26,4 @@ The live site serves the web app from Vercel. Vercel passes `/api` to the server
 
 An existing Durable Object can keep running the old code for up to five minutes after a deploy.
 
-The server's own address is public too. A request sent there directly can forge `CLIENT_IP_HEADER`, so only the limit shared by all clients holds against it.
+The server's own address is public too. A request sent there directly can forge `CLIENT_IP_HEADER`, so only the limit shared by all clients holds against it. For new vaults that is 100 an hour, next to 5 an hour per client.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Contract, Keypair, nativeToScVal, Networks, scValToNative, Transaction } from "@stellar/stellar-sdk";
 import { scAddress, scAmount, scSymbol, simulate, submit, trustlineFor, XLM } from "@muxpay/sdk/stellar";
-import type { AuthChallenge, InvoiceDetail, Merchant, Product, Refund, TreasuryBalances } from "@muxpay/sdk/types";
+import type { AuthChallenge, Invoice, InvoiceDetail, Merchant, Product, Refund, TreasuryBalances } from "@muxpay/sdk/types";
 import { waitFor } from "./e2e";
 import { repriceDemoPool } from "./pool";
 import { fund, pay, signedOperation, testnet } from "./testnet";
@@ -46,12 +46,15 @@ export async function runMerchantDemo(baseUrl: string) {
   assert.equal(scValToNative(await simulate(server, contract.call("owner"))), merchant.publicKey());
 
   /** A customer without an account buys the product with XLM, so these requests carry no cookie. */
-  async function sell(product: Product) {
-    const checkout = await call(`/api/public/products/${product.id}/checkout`, {}, {});
+  async function sell(product: Product, reference: string) {
+    const checkout = await call(`/api/public/products/${product.id}/checkout`, { reference }, {});
     assert.equal(checkout.status, 201);
     const { invoiceId } = await checkout.json() as { invoiceId: string };
     const invoice = await request<InvoiceDetail>(`/api/invoices/${invoiceId}`);
     assert.equal(invoice.vault, vault);
+    assert.equal(invoice.reference, reference);
+    const found = await request<Invoice[]>(`/api/invoices?reference=${reference}`);
+    assert.deepEqual(found.map(({ id }) => id), [invoiceId]);
     const quote = invoice.quotes?.find(({ token }) => token === XLM);
     assert(quote);
     const payment = await pay(server, invoice.address, BigInt(quote.amount));
@@ -85,9 +88,9 @@ export async function runMerchantDemo(baseUrl: string) {
   }
 
   const product = await request<Product>("/api/products", { name: "House blend, 250 g", priceUsd: "5000000" });
-  const { invoiceId, payment, paid } = await sell(product);
+  const { invoiceId, payment, paid } = await sell(product, "order-1");
   // The second customer changes their mind and gets XLM back, although the vault now holds dollars.
-  const refund = await refundSale(await sell(product));
+  const refund = await refundSale(await sell(product, "order-2"));
   const { amountOut, outputToken, txHash } = paid.conversions[0];
   assert(amountOut && outputToken);
   const { balances } = await request<TreasuryBalances>("/api/balances");

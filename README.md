@@ -23,17 +23,17 @@ MuxPay is for online shops that want to take crypto without holding it or buildi
 - **Take what the customer has.** XLM or USDC on Stellar, or USDC on Arc through Circle CCTP.
 - **Limit price risk.** XLM paid against a dollar price is swapped to a dollar token automatically, if the swap price passes an on-chain oracle check.
 - **Keep your own vault.** Each merchant has a separate vault contract owned by their Stellar wallet. [How the contracts work](docs/contracts.md)
-- **Match every payment to its order.** Each invoice has its own deposit address. No memos.
+- **Match every payment to its order.** Each invoice has its own deposit address and carries your order number. No memos.
 
 ## Add it to your site in a minute
 
 Sign in to the dashboard with your Stellar wallet, create a product, and paste its snippet where you want the button:
 
 ```html
-<script src="https://HOST/embed.js" data-product="prod_..."></script>
+<script src="https://HOST/embed.js" data-product="prod_..." data-reference="order-1042"></script>
 ```
 
-Replace `HOST` with your MuxPay server and `prod_...` with your product ID. To know when to ship an order, check it on your server. The browser event is only for updating your page. See [Embed the checkout](docs/embed.md).
+Replace `HOST` with your MuxPay server and `prod_...` with your product ID. `data-reference` is optional: it is your own order number, shown with the payment in the dashboard and the API. To know when to ship an order, check it on your server. The browser event is only for updating your page. See [Embed the checkout](docs/embed.md).
 
 ## How a payment flows
 
@@ -124,7 +124,9 @@ MuxPay is a testnet project. Before you rely on it, know this:
 
 - The contracts are unaudited.
 - The dollar token that XLM converts into is **mUSDC**, a testnet stand-in with no redemption backing. It exists because the Circle USDC pool on testnet is mispriced. USDC payments stay as USDC.
+- The testnet pool converts XLM sales of up to about $100. A larger sale moves the pool price too far, so it waits as XLM.
 - A conversion waits while the pool price is unfair. Until it goes through, you hold XLM and carry its price risk. You also carry it between the quote and the swap, and a swap may fill up to the slippage limit (1% by default) below the oracle price.
+- A payment that arrives after its 30-minute checkout expires is not credited. The checkout and the dashboard both say so, and the merchant can refund it.
 - Cross-chain payment has been tested from Arc only, and only through a script. It has not yet been tested with a browser wallet.
 - A refund of a converted sale swaps the sale's dollars back at today's price, so the customer may get slightly more or less XLM than they paid. The vault must still hold the money. Payments from other chains have to be refunded by hand.
 - MuxPay's operator key can convert your balance at a checked price. Only the wallet that owns a vault can withdraw or refund from it. You still rely on the server to match and report payments. See [Security](SECURITY.md).

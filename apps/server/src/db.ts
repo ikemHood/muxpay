@@ -101,7 +101,10 @@ function dropNulls<T extends object>(row: T) {
 
 const selectInvoices = `SELECT CAST(id AS TEXT) AS id, amount, token, description, status,
   paid_amount AS paidAmount, refunded_amount AS refundedAmount, created_at AS createdAt,
-  expires_at AS expiresAt, metadata, merchant_id AS merchantId, product_id AS productId FROM invoices`;
+  expires_at AS expiresAt, metadata, merchant_id AS merchantId, product_id AS productId,
+  (SELECT CASE count(*) WHEN 0 THEN NULL WHEN count(r.event_id) THEN 'refunded' ELSE 'received' END FROM payments p
+    LEFT JOIN refunds r ON r.event_id = p.event_id AND r.status = 'succeeded'
+    WHERE p.invoice_id = invoices.id AND p.counted = 0) AS latePayment FROM invoices`;
 const selectRefunds = `SELECT tx_hash AS txHash, CAST(invoice_id AS TEXT) AS invoiceId, recipient AS "to",
   amount, coalesce(token, (SELECT token FROM invoices WHERE id = invoice_id)) AS token, status, vault, envelope,
   unsigned_xdr AS unsignedXdr, expires_at AS expiresAt, event_id AS eventId, payout_token AS payoutToken FROM refunds`;
@@ -219,19 +222,21 @@ export class Store {
   }
 
   create(amount: string, token: string, description: string, expiresInSec: number, quotes?: LockedQuote[],
-    merchantId = DEFAULT_MERCHANT, productId: string | null = null) {
-    return this.transaction(() => this.insertInvoice(amount, token, description, expiresInSec, quotes, merchantId, productId));
+    merchantId = DEFAULT_MERCHANT, productId: string | null = null, reference?: string) {
+    return this.transaction(() => this.insertInvoice(amount, token, description, expiresInSec, quotes, merchantId, productId, reference));
   }
 
   private insertInvoice(amount: string, token: string, description: string, expiresInSec: number,
-    quotes: LockedQuote[] | undefined, merchantId: string, productId: string | null) {
+    quotes: LockedQuote[] | undefined, merchantId: string, productId: string | null, reference?: string) {
     const now = Date.now();
     const insert = this.db.prepare(`INSERT OR IGNORE INTO invoices
-      (id, amount, token, description, created_at, expires_at, merchant_id, product_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      (id, amount, token, description, created_at, expires_at, merchant_id, product_id, metadata)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       RETURNING CAST(id AS TEXT) AS id`);
     for (;;) {
       const id = (randomBytes(8).readBigUInt64BE() >> 1n) || 1n;
-      const invoice = insert.get(id, amount, token, description, now, now + expiresInSec * 1000, merchantId, productId);
+      const invoice = insert.get(id, amount, token, description, now, now + expiresInSec * 1000, merchantId, productId,
+        JSON.stringify({ reference }));
       if (invoice) {
         if (quotes) this.db.prepare("INSERT INTO usd_invoices (invoice_id, quotes) VALUES (?, ?)").run(id, JSON.stringify(quotes));
         return invoice as { id: string };
@@ -243,15 +248,16 @@ export class Store {
     return this.db.prepare(selectInvoices + " WHERE id = ?").get(id) as InvoiceRow | undefined;
   }
 
-  invoices(merchantId: string) {
-    return this.db.prepare(selectInvoices + " WHERE merchant_id = ? ORDER BY created_at DESC, id DESC")
-      .all(merchantId) as InvoiceRow[];
+  invoices(merchantId: string, reference?: string) {
+    return this.db.prepare(selectInvoices + ` WHERE merchant_id = ? ${reference === undefined ? "" : "AND json_extract(metadata, '$.reference') = ?"}
+      ORDER BY created_at DESC, id DESC`).all(...(reference === undefined ? [merchantId] : [merchantId, reference])) as InvoiceRow[];
   }
 
   payments(id: string) {
     return this.db.prepare(`SELECT tx_hash AS txHash, event_id AS eventId, CAST(invoice_id AS TEXT) AS invoiceId,
-      sender AS "from", amount, token, ledger FROM payments WHERE invoice_id = ?
-      ORDER BY ledger, event_id`).all(id) as (Record<string, SQLOutputValue> & Payment)[];
+      sender AS "from", amount, token, ledger, counted FROM payments WHERE invoice_id = ?
+      ORDER BY ledger, event_id`).all(id).map(({ counted, ...payment }) =>
+        ({ ...payment, ...(counted === 0 && { late: true }) }) as unknown as Payment);
   }
 
   usdInvoice(id: string) {
@@ -499,6 +505,15 @@ export class Store {
       ORDER BY c.tx_hash IS NULL, c.next_attempt_at, c.rowid LIMIT 1`).get(Date.now()) as ConversionRow | undefined;
   }
 
+  /** Units of this token that later payments to the same vault are still waiting to convert. */
+  laterDeposits(row: ConversionRow) {
+    return this.db.prepare(`SELECT c.amount FROM conversions c JOIN invoices i ON i.id = c.invoice_id
+      JOIN merchants m ON m.id = i.merchant_id WHERE c.status = 'pending' AND m.vault = ? AND c.token = ?
+      AND c.rowid > (SELECT rowid FROM conversions WHERE event_id = ?) AND NOT EXISTS
+        (SELECT 1 FROM refunds r WHERE r.event_id = c.event_id AND r.status = 'pending')`)
+      .all(row.vault, row.token, row.eventId).reduce((sum, { amount }) => sum + BigInt(amount as string), 0n);
+  }
+
   signConversion(eventId: string, txHash: string, expiresAt: number) {
     // A refund may have been prepared while this was being signed. Only one of them may spend the payment.
     const signed = this.db.prepare(`UPDATE conversions SET tx_hash = ?, expires_at = ? WHERE event_id = ? AND NOT EXISTS
@@ -560,7 +575,7 @@ export class Store {
       .all(Date.now()) as (Record<string, SQLOutputValue> & TransferRow)[];
   }
 
-  updateTransfer(row: TransferRow, status: CrossChainTransfer["status"], txHash: string | null = null, error: string | null = null) {
+  updateTransfer(row: Pick<TransferRow, "sourceDomain" | "burnTxHash" | "invoiceId">, status: CrossChainTransfer["status"], txHash: string | null = null, error: string | null = null) {
     this.db.prepare(`UPDATE crosschain_transfers SET status = ?, tx_hash = ?, error = ?
       WHERE source_domain = ? AND burn_tx = ? AND invoice_id = ?`)
       .run(status, txHash, error, row.sourceDomain, row.burnTxHash, row.invoiceId);

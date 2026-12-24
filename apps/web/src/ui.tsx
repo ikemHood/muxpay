@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { InvoiceStatus } from "@muxpay/sdk/types";
+import type { Invoice, InvoiceStatus } from "@muxpay/sdk/types";
 import { errorMessage } from "./api";
 
 const statusLabels: Record<InvoiceStatus, string> = {
@@ -8,7 +8,10 @@ const statusLabels: Record<InvoiceStatus, string> = {
   refunded: "Refunded", expired: "Expired",
 };
 
-export function Status({ status }: { status: InvoiceStatus }) {
+export function Status({ status, late }: { status: InvoiceStatus; late?: Invoice["latePayment"] }) {
+  if (late && status === "expired") {
+    return <span className={`badge ${late === "refunded" ? "refunded" : "partial"}`}>{late === "refunded" ? "Late, refunded" : "Paid late"}</span>;
+  }
   return <span className={`badge ${status}`}>{statusLabels[status]}</span>;
 }
 

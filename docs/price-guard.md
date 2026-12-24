@@ -34,7 +34,7 @@ The merchant spends exactly what the sale brought in. The customer gets what tha
 
 The existing Circle USDC pool on testnet quotes several times the oracle value. MuxPay therefore converts to **mUSDC**, a classic asset issued by the deployment account and wrapped as a Stellar Asset Contract. It uses the USDC oracle key as a testnet price reference and has no redemption backing. Setup seeded the XLM/mUSDC pool with 4,000 XLM and 476.5908396 mUSDC at the guard price. The vault receives mUSDC without a classic trustline.
 
-Nobody arbitrages this pool, so it drifts from the reference price and conversions may be blocked until `npm run demo:pool` reprices it. That command also deepens the pool to 40,000 XLM, enough for a $14 sale to convert. A large conversion can also exceed the allowed deviation through its own price impact. Setup preserves the live reserves on rerun. The treasury keeps no per-invoice reserve for refunds, so a refund needs the money to still be in the vault.
+Nobody arbitrages this pool, so it drifts from the reference price and conversions may be blocked until `npm run demo:pool` reprices it. That command also deepens the pool to 250,000 XLM, enough for a $100 sale to convert. It collects the XLM from about 25 Friendbot accounts, which takes a few minutes. A large conversion can also exceed the allowed deviation through its own price impact. Setup preserves the live reserves on rerun. The treasury keeps no per-invoice reserve for refunds, so a refund needs the money to still be in the vault.
 
 ## Verified swap decisions
 
