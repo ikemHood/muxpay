@@ -10,7 +10,8 @@
     "./quotes": "./src/quotes.ts",
     "./types": "./src/types.ts",
     "./network": "./src/network.ts",
-    "./x402": "./src/x402.ts"
+    "./x402": "./src/x402.ts",
+    "./cctp": "./src/cctp.ts"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0",

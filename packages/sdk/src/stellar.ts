@@ -1,7 +1,8 @@
 import {
-  Account, Address, Contract, Networks, StrKey, TransactionBuilder, nativeToScVal, rpc,
+  Account, Address, Asset, Contract, Keypair, Networks, Operation, StrKey, TransactionBuilder, hash, nativeToScVal, rpc,
+  scValToNative, xdr,
 } from "@stellar/stellar-sdk";
-import type { Transaction, xdr } from "@stellar/stellar-sdk";
+import type { Transaction } from "@stellar/stellar-sdk";
 
 import { MAX_I128 } from "./amount";
 
@@ -55,4 +56,40 @@ export async function simulate(server: rpc.Server, operation: xdr.Operation, sou
   if (rpc.Api.isSimulationError(result)) throw new SimulationError(result.error);
   if (!result.result) throw new Error("Simulation returned no value");
   return result.result.retval;
+}
+
+/** The transaction `owner` must sign before it can hold `token`, or undefined when it already can. */
+export async function trustlineFor(server: rpc.Server, owner: string, token: string, timeoutSec = 60) {
+  // Asset contracts for issued assets are named CODE:ISSUER. Other tokens need no trustline.
+  const [code, issuer] = String(scValToNative(await simulate(server, new Contract(token).call("name")))).split(":");
+  if (!issuer || issuer === owner || !StrKey.isValidEd25519PublicKey(issuer)) return undefined;
+  const asset = new Asset(code, issuer);
+  if (asset.contractId(Networks.TESTNET) !== token) return undefined;
+  const { entries } = await server.getLedgerEntries(xdr.LedgerKey.trustline(new xdr.LedgerKeyTrustLine({
+    accountId: Keypair.fromPublicKey(owner).xdrAccountId(), asset: asset.toTrustLineXDRObject(),
+  })));
+  if (entries.length) return undefined;
+  return new TransactionBuilder(await server.getAccount(owner), { fee: "1000", networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.changeTrust({ asset })).setTimeout(timeoutSec).build();
+}
+
+/** The address a testnet contract gets when `deployer` creates it with `salt`. */
+export function contractAddress(deployer: string, salt: Uint8Array) {
+  const preimage = xdr.HashIdPreimage.envelopeTypeContractId(new xdr.HashIdPreimageContractId({
+    networkId: hash(Buffer.from(Networks.TESTNET)),
+    contractIdPreimage: xdr.ContractIdPreimage.contractIdPreimageFromAddress(
+      new xdr.ContractIdPreimageFromAddress({ address: new Address(deployer).toScAddress(), salt })),
+  }));
+  return StrKey.encodeContract(hash(preimage.toXDR()));
+}
+
+export function vaultArgs(vault: {
+  owner: string; operator: string; guard: string; router: string; settlement: string; tokenKeys: Record<string, string>;
+}) {
+  return [
+    ...[vault.owner, vault.operator, vault.guard, vault.router, vault.settlement].map(scAddress),
+    scSymbol("USDC"),
+    xdr.ScVal.scvVec(Object.entries(vault.tokenKeys)
+      .map(([token, key]) => xdr.ScVal.scvVec([scAddress(token), scSymbol(key)]))),
+  ];
 }

@@ -68,6 +68,7 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
   const remove = (row: Pending) => store.db.prepare("DELETE FROM x402_settlements WHERE hash = ?").run(row.hash);
 
   async function reconcile(row: Pending) {
+    const { vault } = store.invoiceMerchant(row.invoice)!;
     const result = await server.getTransaction(row.hash);
     if (result.status === "FAILED" ||
         (result.status === "NOT_FOUND" && result.latestLedgerCloseTime > row.expires)) {
@@ -80,15 +81,15 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
       const response = await server.getEvents({
         ...(cursor ? { cursor } : { startLedger: result.ledger, endLedger: result.ledger + 1 }),
         filters: [{ type: "contract", contractIds: [row.token], topics: [[
-          scSymbol("transfer").toXDR("base64"), scAddress(row.payer).toXDR("base64"), scAddress(config.vault).toXDR("base64"), "*",
+          scSymbol("transfer").toXDR("base64"), scAddress(row.payer).toXDR("base64"), scAddress(vault).toXDR("base64"), "*",
         ]] }],
       });
       for (const event of response.events) {
         if (event.ledger !== result.ledger) return false;
         const payment = decodeTransferEvent(event);
-        const expectedId = row.payTo === config.vault ? undefined : BigInt(row.invoice);
+        const expectedId = row.payTo === vault ? undefined : BigInt(row.invoice);
         if (payment?.txHash !== row.hash || payment.amount.toString() !== row.amount ||
-            payment.token !== row.token || payment.from !== row.payer || payment.to !== config.vault ||
+            payment.token !== row.token || payment.from !== row.payer || payment.to !== vault ||
             payment.toMuxedId !== expectedId) continue;
         store.transaction(() => {
           store.recordPayment({ ...payment, toMuxedId: BigInt(row.invoice) }, event.id, event.ledgerClosedAt);
@@ -121,12 +122,13 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
       const [existing] = pending(id);
       if (existing) return c.json({ status: "settlement_pending", transaction: existing.hash }, 202);
       if (row.expiresAt <= Date.now()) return c.json({ error: "Invoice expired" }, 410);
+      const { vault } = store.invoiceMerchant(id)!;
       const usd = store.usdInvoice(id);
       const quotes = usd ? lockedValuation(BigInt(row.amount), usd.quotes, usd.totals).dueQuotes
         : [{ token: row.token, amount: (BigInt(row.amount) - BigInt(row.paidAmount)).toString() }];
       const accepts: PaymentRequirements[] = quotes.filter(({ token }) => config.acceptedTokens.includes(token))
         .sort((a, b) => Number(b.token === XLM) - Number(a.token === XLM))
-        .flatMap(({ token, amount }) => [config.vault, invoiceAddress(config.vault, BigInt(id))].map((payTo) => ({
+        .flatMap(({ token, amount }) => [vault, invoiceAddress(vault, BigInt(id))].map((payTo) => ({
           scheme: "exact", network: STELLAR_NETWORK, asset: token, amount, payTo,
           maxTimeoutSeconds: 30, extra: { areFeesSponsored: true },
         })));

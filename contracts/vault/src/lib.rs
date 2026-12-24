@@ -4,7 +4,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env,
-    MuxedAddress,
+    MuxedAddress, Symbol, Vec,
 };
 
 #[contracttype]
@@ -57,8 +57,29 @@ pub struct Vault;
 
 #[contractimpl]
 impl Vault {
-    pub fn __constructor(env: Env, owner: Address) {
-        env.storage().instance().set(&Key::Owner, &owner);
+    // Everything is set at deployment, so whoever pays for a merchant's vault never needs the
+    // merchant's signature. Later changes go through the owner-only setters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn __constructor(
+        env: Env,
+        owner: Address,
+        operator: Address,
+        price_guard: Address,
+        router: Address,
+        settlement: Address,
+        settlement_key: Symbol,
+        token_keys: Vec<(Address, Symbol)>,
+    ) {
+        let storage = env.storage().instance();
+        storage.set(&Key::Owner, &owner);
+        storage.set(&Key::Operator, &operator);
+        storage.set(&Key::PriceGuard, &price_guard);
+        storage.set(&Key::Router, &router);
+        for (token, key) in token_keys {
+            storage.set(&Key::TokenKey(token), &key);
+        }
+        storage.set(&Key::TokenKey(settlement.clone()), &settlement_key);
+        storage.set(&Key::Settlement, &settlement);
     }
 
     pub fn owner(env: Env) -> Result<Address, Error> {
@@ -98,9 +119,8 @@ impl Vault {
         amount: i128,
         invoice_id: u64,
     ) -> Result<(), Error> {
-        if caller != Self::owner(env.clone())?
-            && Self::operator(env.clone()) != Some(caller.clone())
-        {
+        // Owner only: a refund can send any amount to any address.
+        if caller != Self::owner(env.clone())? {
             return Err(Error::Unauthorized);
         }
         caller.require_auth();

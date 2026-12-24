@@ -30,7 +30,6 @@ export function makeTreasury(server: rpc.Server, config: Config, pendingRefund: 
   const options = config.treasury;
   if (!options) return undefined;
   const guard = new Contract(options.guard);
-  const vault = new Contract(config.vault);
   const read = (operation: Parameters<typeof simulate>[1]) =>
     simulate(server, operation, config.operator?.publicKey()).then(scValToNative);
 
@@ -74,11 +73,11 @@ export function makeTreasury(server: rpc.Server, config: Config, pendingRefund: 
   }
 
   const decimals = async (token: string) => await read(new Contract(token).call("decimals")) as number;
-  const balance = async (token: string) =>
-    await read(new Contract(token).call("balance", scAddress(config.vault))) as bigint;
+  const balance = async (vault: string, token: string) =>
+    await read(new Contract(token).call("balance", scAddress(vault))) as bigint;
 
-  async function balanceInfo(token: string, includeValue = true): Promise<TreasuryBalance> {
-    const [places, amount] = await Promise.all([decimals(token), balance(token)]);
+  async function balanceInfo(vault: string, token: string, includeValue = true): Promise<TreasuryBalance> {
+    const [places, amount] = await Promise.all([decimals(token), balance(vault, token)]);
     const info = tokenInfo(token);
     let valueUsd: string | null = null;
     if (includeValue && info.asset) {
@@ -104,7 +103,10 @@ export function makeTreasury(server: rpc.Server, config: Config, pendingRefund: 
           locked = quote("USD", asset, BigInt(amount), USD_DECIMALS, places, true);
           byAssetAndDecimals.set(key, locked);
         }
-        const payable = await locked;
+        const exact = await locked;
+        // People read and type these, so amounts of 1 or more round up to three decimals.
+        const step = exact >= 10n ** BigInt(places) && places > 3 ? 10n ** BigInt(places - 3) : 1n;
+        const payable = (exact + step - 1n) / step * step;
         if (payable <= 0n || payable > MAX_I128) throw new TreasuryError("Quote exceeds token amount limits", 400);
         return { token, label, decimals: places, amount: payable.toString() };
       } catch (error) {
@@ -116,12 +118,14 @@ export function makeTreasury(server: rpc.Server, config: Config, pendingRefund: 
   }
 
   let submitting = false;
-  async function sweep(token: string, amount: string | undefined, route: "demo" | "soroswap-usdc", previewOnly = false): Promise<SweepResult> {
+  async function sweep(vaultId: string, token: string, amount: string | undefined, route: "demo" | "soroswap-usdc", previewOnly = false,
+    onSigned?: (txHash: string, expiresAt: number) => void): Promise<SweepResult> {
     if (!config.acceptedTokens.includes(token)) throw new TreasuryError("Token is not accepted", 400);
     const output = route === "demo" ? options!.settlement : USDC;
     if (token === output) throw new TreasuryError("Input and output token must differ", 400);
-    const settlement = await balanceInfo(output, false);
-    const requested = amount ?? (await balance(token)).toString();
+    const vault = new Contract(vaultId);
+    const settlement = await balanceInfo(vaultId, output, false);
+    const requested = amount ?? (await balance(vaultId, token)).toString();
     if (!isTokenAmount(requested)) throw new TreasuryError("Set a positive amount or fund the vault first", 400);
     const args = [scAddress(token), scAmount(BigInt(requested)), scPath([token, output])] as const;
     let decision: SweepPreview;
@@ -146,6 +150,7 @@ export function makeTreasury(server: rpc.Server, config: Config, pendingRefund: 
     try {
       const tx = await prepare(server, operator.publicKey(), vault.call("sweep", scAddress(operator.publicKey()), ...args));
       tx.sign(operator);
+      onSigned?.(Buffer.from(tx.hash()).toString("hex"), Number(tx.timeBounds?.maxTime));
       const { txHash } = await submit(server, tx);
       return { settlement, decision, txHash };
     } catch (error) {
@@ -158,10 +163,11 @@ export function makeTreasury(server: rpc.Server, config: Config, pendingRefund: 
   }
 
   return {
-    guardStatus, lockQuotes, sweep, isSubmitting: () => submitting,
-    balances: async () => ({
+    guardStatus, lockQuotes, sweep, balance, isSubmitting: () => submitting,
+    balances: async (vault: string) => ({
       settlement: options.settlement,
-      balances: await Promise.all([...new Set([...config.acceptedTokens, options.settlement])].map((token) => balanceInfo(token))),
+      balances: await Promise.all([...new Set([...config.acceptedTokens, options.settlement])]
+        .map((token) => balanceInfo(vault, token))),
     }),
   };
 }

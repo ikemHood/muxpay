@@ -18,6 +18,9 @@
     "test": "concurrently --names ts,rust \"npm run test:ts\" \"npm run test:rust\"",
     "typecheck": "tsc --noEmit",
     "deploy": "tsx scripts/deploy.ts",
+    "demo:pool": "tsx scripts/reprice.ts",
+    "demo:merchant": "tsx scripts/demo.ts --merchant-only",
+    "demo:crosschain": "tsx scripts/demo.ts --cross-chain-only",
     "demo:agent": "tsx scripts/demo.ts --agent-only",
     "test:ts": "NODE_OPTIONS=--experimental-sqlite vitest run packages/sdk apps/server apps/mcp",
     "test:rust": "cargo test --workspace"
@@ -34,6 +37,7 @@
     "@types/node": "^22.0.0",
     "concurrently": "^9.2.0",
     "tsx": "^4.20.0",
+    "viem": "^2.58.13",
     "typescript": "~5.9.3",
     "vitest": "^4.1.12"
   }

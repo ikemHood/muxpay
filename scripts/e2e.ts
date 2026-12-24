@@ -130,6 +130,21 @@ export async function runE2E(baseUrl: string, events: WebhookEvent[], apiKey = p
   assert(usd.quotes?.some(({ token }) => token === health.settlement));
   const xlmQuote = usd.quotes?.find(({ token }) => token === XLM);
   assert(xlmQuote);
+  const balanceOf = async (token: string) => {
+    const { balances } = await request<TreasuryBalances>("/api/balances");
+    const balance = balances.find((row) => row.token === token);
+    assert(balance);
+    return BigInt(balance.amount);
+  };
+  // The agent demo's payment converts in the background. Let it finish so balances stay comparable.
+  await waitFor("earlier conversions", async () => {
+    const details = await Promise.all((await request<Invoice[]>("/api/invoices"))
+      .map(({ id }) => request<InvoiceDetail>(`/api/invoices/${id}`)));
+    return details.every(({ conversions }) => conversions.every(({ status }) => status !== "pending")) || undefined;
+  });
+  assert(health.autoConvert);
+  const before = await balanceOf(health.settlement);
+  const beforeXlm = await balanceOf(XLM);
   const usdPayment = await pay(rpc, usd.address, BigInt(xlmQuote.amount));
   const usdPaid = await waitFor("paid USD invoice", async () => {
     const detail = await request<InvoiceDetail>(`/api/invoices/${usd.id}`);
@@ -142,34 +157,31 @@ export async function runE2E(baseUrl: string, events: WebhookEvent[], apiKey = p
   assert.equal(usdWebhook.txHash, usdPayment.txHash);
   assert.equal(usdWebhook.amount, xlmQuote.amount);
 
-  const balanceOf = async (token: string) => {
-    const { balances } = await request<TreasuryBalances>("/api/balances");
-    const balance = balances.find((row) => row.token === token);
-    assert(balance);
-    return BigInt(balance.amount);
-  };
-  const before = await balanceOf(health.settlement);
-  const beforeXlm = await balanceOf(XLM);
   const blocked = await request<SweepResult>("/api/sweep", { token: XLM, amount: xlmQuote.amount, route: "soroswap-usdc" });
   assert.equal(blocked.reason, "PoolPriceDeviates");
   assert(blocked.decision && !blocked.decision.ok);
   assert.equal(blocked.txHash, undefined);
-  assert.equal(await balanceOf(XLM), beforeXlm);
-  const swept = await request<SweepResult>("/api/sweep", { token: XLM, amount: xlmQuote.amount });
-  assert(swept.txHash && swept.decision?.ok, JSON.stringify(swept));
+  const swept = await waitFor("automatic conversion", async () => {
+    const [conversion] = (await request<InvoiceDetail>(`/api/invoices/${usd.id}`)).conversions;
+    assert(conversion?.reason === undefined, `Conversion refused: ${conversion?.reason}`);
+    return conversion.status === "succeeded" ? conversion : undefined;
+  });
+  assert(swept.txHash && swept.paymentTxHash === usdPayment.txHash && swept.amount === xlmQuote.amount);
   const sweepTx = await rpc.getTransaction(swept.txHash);
   assert(sweepTx.status === "SUCCESS");
   assert.equal(sweepTx.returnValue?.type, "scvI128");
   const netOut = (await balanceOf(health.settlement)) - before;
-  assert(netOut >= BigInt(swept.decision.minOut));
-  assert.equal(await balanceOf(XLM), beforeXlm - BigInt(xlmQuote.amount));
+  assert(netOut >= BigInt(blocked.decision.minOut) * 99n / 100n, "Conversion was below the fair price");
+  assert.equal(swept.amountOut, netOut.toString());
+  // The payment arrived and was sold, so the XLM balance ends where it started.
+  assert.equal(await balanceOf(XLM), beforeXlm);
   assert.equal((sweepTx.returnValue.i128.hi << 64n) + sweepTx.returnValue.i128.lo, netOut);
   console.log(JSON.stringify({
     vault: health.vault, invoiceId: invoice.id, address: invoice.address,
     payer: payment.payer, paymentTx: payment.txHash, refundTx: refund.txHash,
     usdInvoiceId: usd.id, usdPaymentTx: usdPayment.txHash,
     sweepAmountIn: xlmQuote.amount, sweepTx: swept.txHash, sweepAmountOut: netOut.toString(),
-    demoPool: swept.decision, circlePool: blocked.decision, circleRejection: blocked.reason,
+    circlePool: blocked.decision, circleRejection: blocked.reason,
   }, null, 2));
 }
 

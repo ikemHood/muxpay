@@ -1,0 +1,106 @@
+# HTTP API, webhooks and configuration
+
+[Back to the README](../README.md)
+
+Amounts are integer strings in base units. XLM, Circle USDC, mUSDC and dollar prices use seven decimal places, so `"140000000"` is $14.00. Errors are `{ "error": string }`. Invoice IDs are strings to preserve precision.
+
+## Authentication
+
+Send `Authorization: Bearer <api key>`, or use the httpOnly session cookie that the dashboard gets at sign-in. Cookie-authenticated writes also need a same-origin `Origin` header. The server's `API_KEY` environment value belongs to the built-in default merchant, which uses the `VAULT_ID` vault.
+
+A merchant sees only their own invoices, products, balances, refunds and conversions.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/auth/challenge?address=G...` | Returns `{ nonce, message }`. Single use, expires in 5 minutes |
+| `POST /api/auth/verify` | `{ nonce, signature }`, a base64 SEP-53 signature. Returns the merchant and sets a 7-day session cookie |
+| `POST /api/auth/logout` | Ends the session |
+| `GET /api/me` | The signed-in merchant, or 401 |
+| `POST /api/me` | `{ name }`. The first call names the business and starts vault creation. Later calls rename |
+| `POST /api/me/api-key` | Returns `{ apiKey }` once and replaces the previous key. Only its SHA-256 is stored |
+
+A merchant has `id`, `address`, `name`, `vaultStatus` (`none`, `creating`, `ready` or `failed`), `vault`, `hasApiKey` and `createdAt`.
+
+## Products and checkout
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `GET /api/products` | Yes | List your products |
+| `POST /api/products` | Yes | `{ name, description?, priceUsd }`. Returns 201 |
+| `POST /api/products/:id/archive` | Yes | Stop selling a product |
+| `GET /api/public/products/:id` | No | `{ id, name, description, priceUsd, merchantName }`. 404 if archived |
+| `POST /api/public/products/:id/checkout` | No | Rate limited. Returns 201 `{ invoiceId }`, a dollar invoice that expires in 30 minutes |
+
+## Invoices
+
+| Route | Auth | Purpose |
+| --- | --- | --- |
+| `POST /api/invoices` | Yes | Create an invoice |
+| `GET /api/invoices` | Yes | List your invoices |
+| `GET /api/invoices/:id` | No | Invoice with payments, refunds, conversions and cross-chain transfers |
+| `GET /api/invoices/:id/x402` | No | [x402 payment](agents.md#x402) |
+| `POST /api/invoices/:id/crosschain` | No | [Report a burn on another chain](cross-chain.md#api) |
+| `POST /api/invoices/:id/refund` | Yes | Refund a token invoice |
+
+`POST /api/invoices` accepts `amount`, `token`, `description` and `expiresInSec`. Only `amount` is required for a token invoice. The default expiry is 24 hours.
+
+For a dollar invoice, send `currency` and `amountUsd`:
+
+```sh
+curl https://HOST/api/invoices \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"currency":"USD","amountUsd":"5000000","description":"Order 1042"}'
+```
+
+The server stores one quote per accepted token. Quotes round up, to three decimals for amounts of 1 or more. The watcher credits any mix of quoted tokens at those rates for transfers that close before the invoice expires. Late transfers are recorded in the payment history for reconciliation but not credited. The invoice's `amount` and `paidAmount` are dollars. Each payment and webhook amount stays in the transferred token's base units. Dollar invoices return the original `quotes` and the remaining `dueQuotes`.
+
+Invoice details also include `merchantName`, `vault`, `productId` for product checkouts, and `payUri`, the hosted checkout URL.
+
+A refund takes an optional `amount` and returns 202 with the pending transaction hash. By default it returns the unrefunded amount to the first payer who used the invoice token. With several payers, give an amount within the first payer's remaining contribution. The vault must hold enough of the token. The server signs refunds for the default merchant with `OPERATOR_SECRET`. For any other merchant the response includes `unsignedXdr`, which the vault's owner must sign and submit within five minutes. Dollar invoices need a manual refund: the owner withdraws from the vault and pays the customer.
+
+## Treasury
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/balances` | Vault holdings and their guarded dollar values when available |
+| `GET /api/guard/:asset` | Oracle readings and the guarded price or rejection |
+| `POST /api/sweep` | `{ token, amount?, route? }`. Convert a balance |
+| `POST /api/sweep/preview` | The same check without sending a transaction |
+
+The default route, `demo`, converts the amount (or the full balance) to mUSDC after checking the live pool quote. `soroswap-usdc` previews the Circle USDC pool and never executes. A blocked response carries the decision data and a reason such as `PoolPriceDeviates`. An executed sweep returns its confirmed transaction hash. See [Price guard and conversion](price-guard.md).
+
+## Webhooks
+
+Set `WEBHOOK_URL` and `WEBHOOK_SECRET` to receive `invoice.paid`, `invoice.partially_paid`, `invoice.overpaid` and `invoice.refunded` events. The setting belongs to whoever runs the server. It is not available per merchant, so merchants should check `GET /api/invoices/:id`.
+
+Verify the raw body and the `MuxPay-Signature` header with `verifyWebhook` from [`@muxpay/sdk`](../packages/sdk/src/index.ts). Signatures expire after five minutes. Deduplicate retries by the payload `id`. A failed delivery is retried, up to eight attempts in total.
+
+## Watcher
+
+The watcher reads token transfer events and takes the invoice ID from the deposit address. A payment counts only if it arrived in that invoice's vault. Token invoices record a payment made in another token without crediting it, and still credit matching payments after expiry. The watcher saves its cursor in SQLite. A fresh database starts 100 ledgers back, or at `START_LEDGER`. Testnet RPC keeps about seven days of history. Use a fresh `DB_PATH` for a new default vault.
+
+## Configuration
+
+`npm run setup` writes the required values to `.env`. [`.env.example`](../.env.example) lists them.
+
+| Variable | Purpose |
+| --- | --- |
+| `VAULT_ID`, `API_KEY` | Vault and key of the default merchant |
+| `VAULT_WASM_HASH` | Contract code used to create merchant vaults |
+| `PRICE_GUARD_ID`, `SETTLEMENT_TOKEN` | Price guard and the token conversions produce. Set both or neither |
+| `ACCEPTED_TOKENS`, `TOKEN_GUARD_KEYS` | Accepted token contracts and their oracle keys |
+| `OPERATOR_SECRET` | Signs conversions, and refunds for the default merchant |
+| `RELAYER_SECRET` | Creates merchant vaults and delivers cross-chain transfers. Must differ from the operator |
+| `FACILITATOR_SECRET`, `FACILITATOR_MAX_FEE_STROOPS` | x402 settlement fee payer and fee ceiling |
+| `AUTO_CONVERT` | Set to `false` to turn off automatic conversion |
+| `WEBHOOK_URL`, `WEBHOOK_SECRET` | Event delivery |
+| `HOST`, `PORT`, `DB_PATH`, `RPC_URL`, `START_LEDGER` | Server settings. The server binds to loopback by default |
+| `TRUST_PROXY` | Set to `true` only behind a proxy you control, so rate limits read `X-Forwarded-For` |
+
+To serve the production build:
+
+```sh
+npm run build
+NODE_ENV=production npm run start -w @muxpay/server
+```

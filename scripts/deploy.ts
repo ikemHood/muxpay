@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Address, Asset, Contract, Keypair, Networks, Operation, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import {
-  XLM, USDC, scAddress, scAmount, scPath, scSymbol, scU32, simulate, SimulationError,
+  XLM, USDC, scAddress, scAmount, scPath, scSymbol, scU32, simulate, SimulationError, vaultArgs,
 } from "@muxpay/sdk/stellar";
 import { CHAINLINK, FACTORY, REDSTONE, REFLECTOR, SOROSWAP } from "@muxpay/sdk/network";
 import { loadEnv, root, saveEnv } from "./env";
@@ -31,18 +31,23 @@ const owner = new Address(key.publicKey());
 const write = (operation: xdr.Operation) => signedOperation(server, key, operation);
 const read = (operation: xdr.Operation) => simulate(server, operation, key.publicKey());
 
-async function deploy(name: string, idVar: string, hashVar: string, constructorArgs = [owner.toScVal()]) {
+/** `keep` reuses a readable contract even when the code changed, saving only the new code's hash. */
+async function deploy(name: string, idVar: string, hashVar: string, constructorArgs = [owner.toScVal()], keep = false) {
   const wasm = readFileSync(resolve(root, process.env.CARGO_TARGET_DIR || "target",
     `wasm32v1-none/release/${name}.wasm`));
   const wasmHash = createHash("sha256").update(wasm).digest();
   const hash = wasmHash.toString("hex");
   const existing = process.env[idVar];
-  if (existing && process.env[hashVar] === hash &&
+  if (existing && (keep || process.env[hashVar] === hash) &&
       await read(new Contract(existing).call(name === "price_guard" ? "feed" : "owner", ...(name === "price_guard" ? [scSymbol("XLM")] : [])))
         .then(() => true, (error) => {
           if (error instanceof SimulationError && error.message.includes("MissingValue")) return false;
           throw error;
         })) {
+    if (process.env[hashVar] !== hash) {
+      await write(Operation.uploadContractWasm({ wasm }));
+      saveEnv({ [hashVar]: hash });
+    }
     console.log(JSON.stringify({ [idVar]: existing, reused: true }));
     return new Contract(existing);
   }
@@ -116,7 +121,11 @@ if (!pair || !(scValToNative(await read(new Contract(pair).call("get_reserves"))
 saveEnv({ DEMO_PAIR_ID: pair });
 console.log(JSON.stringify({ pair, settlement }));
 
-const vault = await deploy("vault", "VAULT_ID", "VAULT_WASM_HASH");
+// VAULT_WASM_HASH is the code merchants get. The built-in vault stays where it is, so its database keeps working.
+const vault = await deploy("vault", "VAULT_ID", "VAULT_WASM_HASH", vaultArgs({
+  owner: key.publicKey(), operator: key.publicKey(), guard: guard.contractId(), router: SOROSWAP, settlement,
+  tokenKeys: { [XLM]: "XLM", [USDC]: "USDC" },
+}), true);
 if ((await read(vault.call("operator"))).toXDR("base64") !== owner.toScVal().toXDR("base64")) {
   const operator = await write(vault.call("set_operator", owner.toScVal()));
   console.log(JSON.stringify({ operatorTx: operator.txHash }));
@@ -137,11 +146,13 @@ console.log(`Demo pool preview: ${JSON.stringify(preview, (_, value) => typeof v
 const agent = process.env.AGENT_SECRET ? Keypair.fromSecret(process.env.AGENT_SECRET) : Keypair.random();
 const facilitator = process.env.FACILITATOR_SECRET
   ? Keypair.fromSecret(process.env.FACILITATOR_SECRET) : Keypair.random();
-if (new Set([key, agent, facilitator].map((signer) => signer.publicKey())).size !== 3) {
-  throw new Error("Operator, agent and facilitator must use separate keys");
+const relayer = process.env.RELAYER_SECRET ? Keypair.fromSecret(process.env.RELAYER_SECRET) : Keypair.random();
+if (new Set([key, agent, facilitator, relayer].map((signer) => signer.publicKey())).size !== 4) {
+  throw new Error("Operator, agent, facilitator and relayer must use separate keys");
 }
-saveEnv({ AGENT_SECRET: agent.secret(), FACILITATOR_SECRET: facilitator.secret() });
-const funding = server.getAccount(facilitator.publicKey()).catch(() => fund(server, facilitator));
+saveEnv({ AGENT_SECRET: agent.secret(), FACILITATOR_SECRET: facilitator.secret(), RELAYER_SECRET: relayer.secret() });
+const funding = Promise.all([facilitator, relayer].map((signer) =>
+  server.getAccount(signer.publicKey()).then(() => undefined, () => fund(server, signer))));
 const agentBytes = xdr.ScVal.scvBytes(agent.rawPublicKey());
 const wallet = await deploy("agent_wallet", "AGENT_WALLET_ID", "AGENT_WALLET_WASM_HASH",
   [owner.toScVal(), agentBytes]);
@@ -162,4 +173,4 @@ if (!scValToNative(await read(wallet.call("is_allowed", scAddress(vault.contract
   await write(wallet.call("allow_merchant", scAddress(vault.contractId())));
 }
 await funding;
-console.log(JSON.stringify({ facilitator: facilitator.publicKey() }));
+console.log(JSON.stringify({ facilitator: facilitator.publicKey(), relayer: relayer.publicKey() }));

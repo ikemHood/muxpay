@@ -1,5 +1,26 @@
 use super::*;
-use soroban_sdk::testutils::{Address as _, MuxedAddress as _};
+use soroban_sdk::{
+    symbol_short,
+    testutils::{Address as _, MockAuth, MockAuthInvoke, MuxedAddress as _},
+    vec, IntoVal, Symbol, Vec,
+};
+
+// Placeholder operator and conversion settings. Sweep tests replace them.
+fn register(env: &Env, owner: &Address) -> Address {
+    let unused = || Address::generate(env);
+    env.register(
+        Vault,
+        (
+            owner,
+            unused(),
+            unused(),
+            unused(),
+            unused(),
+            symbol_short!("USDC"),
+            Vec::<(Address, Symbol)>::new(env),
+        ),
+    )
+}
 
 struct Fixture {
     env: Env,
@@ -17,7 +38,7 @@ impl Fixture {
         env.mock_all_auths();
         let owner = Address::generate(&env);
         let payer = Address::generate(&env);
-        let vault = env.register(Vault, (&owner,));
+        let vault = register(&env, &owner);
         let token = env
             .register_stellar_asset_contract_v2(owner.clone())
             .address();
@@ -50,18 +71,17 @@ fn deposit_to_muxed_contract() {
 }
 
 #[test]
-fn operator_refunds_to_muxed_contract() {
+fn owner_refunds_to_muxed_contract() {
     let f = Fixture::new();
     f.deposit();
     let operator = Address::generate(&f.env);
-    let recipient = f.env.register(Vault, (&f.owner,));
+    let recipient = register(&f.env, &f.owner);
     let destination = MuxedAddress::new(&recipient, 9);
     let client = f.client();
     assert_eq!(client.owner(), f.owner);
-    assert_eq!(client.operator(), None);
     client.set_operator(&operator);
     assert_eq!(client.operator(), Some(operator.clone()));
-    client.refund(&operator, &f.token, &destination, &40, &42);
+    client.refund(&f.owner, &f.token, &destination, &40, &42);
     let sac = token::TokenClient::new(&f.env, &f.token);
     assert_eq!(sac.balance(&recipient), 40);
     assert_eq!(sac.balance(&f.vault), 60);
@@ -108,12 +128,6 @@ fn rejects_nonpositive_amounts() {
         );
     }
 }
-
-use soroban_sdk::{
-    symbol_short,
-    testutils::{MockAuth, MockAuthInvoke},
-    vec, IntoVal, Symbol, Vec,
-};
 
 #[contract]
 struct MockGuard;
@@ -265,5 +279,82 @@ fn maps_price_guard_rejection_and_checks_caller() {
     assert_eq!(
         client.try_sweep(&f.owner, &f.token, &100, &path),
         Err(Ok(Error::PriceGuardRejected))
+    );
+}
+
+#[test]
+fn constructor_configures_a_vault_without_the_owner_signing() {
+    let f = Fixture::new();
+    f.env.mock_auths(&[]);
+    let operator = Address::generate(&f.env);
+    let guard = f.env.register(MockGuard, ());
+    let router = f.env.register(MockRouter, (99i128,));
+    let settlement = f
+        .env
+        .register_stellar_asset_contract_v2(Address::generate(&f.env))
+        .address();
+    let keys = vec![&f.env, (f.token.clone(), symbol_short!("XLM"))];
+    let vault = f.env.register(
+        Vault,
+        (
+            &f.owner,
+            &operator,
+            &guard,
+            &router,
+            &settlement,
+            symbol_short!("USDC"),
+            keys,
+        ),
+    );
+    let client = VaultClient::new(&f.env, &vault);
+    assert_eq!(client.owner(), f.owner);
+    assert_eq!(client.operator(), Some(operator));
+    let path = vec![&f.env, f.token.clone(), settlement];
+    assert!(client.guard_check(&f.token, &100, &path).ok);
+}
+
+#[test]
+fn operator_can_neither_withdraw_nor_refund() {
+    let f = Fixture::new();
+    f.deposit();
+    let operator = Address::generate(&f.env);
+    let client = f.client();
+    client.set_operator(&operator);
+    let withdraw = MockAuth {
+        address: &operator,
+        invoke: &MockAuthInvoke {
+            contract: &f.vault,
+            fn_name: "withdraw",
+            args: (&f.token, &operator, 100i128).into_val(&f.env),
+            sub_invokes: &[],
+        },
+    };
+    assert!(client
+        .mock_auths(&[withdraw])
+        .try_withdraw(&f.token, &operator, &100)
+        .is_err());
+    // Even with every signature granted, the operator is not an allowed refund caller.
+    f.env.mock_all_auths();
+    assert_eq!(
+        client.try_refund(&operator, &f.token, &operator, &100, &42),
+        Err(Ok(Error::Unauthorized))
+    );
+    // Nor can it name the owner as the caller without the owner's signature.
+    let refund = MockAuth {
+        address: &operator,
+        invoke: &MockAuthInvoke {
+            contract: &f.vault,
+            fn_name: "refund",
+            args: (&f.owner, &f.token, &operator, 100i128, 42u64).into_val(&f.env),
+            sub_invokes: &[],
+        },
+    };
+    assert!(client
+        .mock_auths(&[refund])
+        .try_refund(&f.owner, &f.token, &operator, &100, &42)
+        .is_err());
+    assert_eq!(
+        token::TokenClient::new(&f.env, &f.token).balance(&f.vault),
+        100
     );
 }

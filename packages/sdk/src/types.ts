@@ -34,9 +34,40 @@ export interface Refund {
   to: string;
   amount: string;
   status: "pending" | "succeeded" | "failed";
+  /** Only in the refund response for a merchant vault: the owner's wallet signs and submits this. */
+  unsignedXdr?: string;
+}
+
+/** Automatic conversion of a volatile payment on a USD invoice. */
+export interface Conversion {
+  paymentTxHash: string;
+  token: string;
+  amount: string;
+  status: "pending" | "succeeded" | "skipped";
+  txHash?: string;
+  amountOut?: string;
+  outputToken?: string;
+  /** Why the last attempt did not convert, for example PoolPriceDeviates. Pending conversions are retried. */
+  reason?: string;
+}
+
+/** USDC burned on another chain for this invoice and delivered through Circle CCTP. */
+export interface CrossChainTransfer {
+  sourceDomain: number;
+  burnTxHash: string;
+  status: "attesting" | "delivering" | "delivered" | "failed";
+  txHash?: string;
+  error?: string;
 }
 
 export interface InvoiceDetail extends Invoice {
+  merchantName: string;
+  /** The vault this invoice must be paid into. */
+  vault: string;
+  /** Set when the invoice came from a product checkout. */
+  productId?: string;
+  conversions: Conversion[];
+  crossChain: CrossChainTransfer[];
   refundableAmount: string;
   payments: Payment[];
   refunds: Refund[];
@@ -51,6 +82,8 @@ export interface Health {
   refundsEnabled: boolean;
   treasuryEnabled?: boolean;
   settlement?: string;
+  autoConvert?: boolean;
+  crossChainEnabled?: boolean;
 }
 
 export interface WebhookEvent {
@@ -111,4 +144,38 @@ export interface SweepResult {
   decision?: SweepPreview;
   reason?: string;
   txHash?: string;
+}
+
+export interface Merchant {
+  id: string;
+  /** The Stellar account that owns this merchant's vault. */
+  address: string;
+  name: string;
+  vaultStatus: "none" | "creating" | "ready" | "failed";
+  vault?: string;
+  hasApiKey: boolean;
+  createdAt: number;
+}
+
+export interface Product {
+  id: string;
+  name: string;
+  description: string;
+  priceUsd: string;
+  archived: boolean;
+  createdAt: number;
+}
+
+/** What a customer may see about a product before paying. */
+export interface PublicProduct {
+  id: string;
+  name: string;
+  description: string;
+  priceUsd: string;
+  merchantName: string;
+}
+
+export interface AuthChallenge {
+  nonce: string;
+  message: string;
 }

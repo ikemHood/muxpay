@@ -1,0 +1,41 @@
+.pay-page { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: var(--sage); }
+.pay-page .pay-card { width: min(420px, 100%); border-radius: 20px; box-shadow: 0 24px 60px #17140d26; }
+.embed-page { height: 100vh; height: 100dvh; background: #fff; }
+.pay-card { background: #fff; display: flex; flex-direction: column; min-height: 560px; }
+.embed-page .pay-card { height: 100%; min-height: 0; overflow-y: auto; }
+.pay-head { padding: 20px 22px 16px; border-bottom: 1px solid var(--line); }
+.pay-merchant { display: block; font-weight: 700; padding-right: 44px; margin-bottom: 14px; }
+.pay-head div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.pay-head h1 { font-size: 1.05rem; font-weight: 500; letter-spacing: 0; line-height: 1.35; }
+.pay-head strong { font-size: 1.85rem; letter-spacing: -.035em; white-space: nowrap; }
+.pay-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; padding: 18px 22px; flex: 1 0 auto; }
+.pay-foot { text-align: center; font-size: .78rem; color: var(--muted); padding: 12px; }
+.methods { border: 0; margin: 0; padding: 0; display: grid; gap: 9px; min-width: 0; }
+.methods legend { font-weight: 650; padding: 0 0 9px; }
+.methods label { display: flex; gap: 11px; align-items: center; border: 1.5px solid var(--line); border-radius: 14px; padding: 11px 14px; cursor: pointer; font-weight: 500; }
+.methods label:has(:checked) { border-color: var(--blue); background: var(--blue-soft); }
+.methods label:has(:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
+.methods input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: none; accent-color: var(--blue); }
+.methods small { display: block; color: var(--muted); font-size: .82rem; }
+.methods .amount { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.center { text-align: center; }
+.by-address { border-top: 1px solid var(--line); padding-top: 12px; }
+.by-address > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: center; text-align: center; padding-top: 10px; }
+.by-address code { max-width: 100%; }
+.progress-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: center; text-align: center; background: var(--blue-soft); border-radius: 16px; padding: 18px; }
+.progress { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; width: 100%; font-size: .78rem; color: var(--muted); }
+.progress li::before { content: ""; display: block; height: 6px; border-radius: 6px; background: #c9d0f7; margin-bottom: 6px; }
+.progress li.done { color: var(--ink); } .progress li.done::before { background: var(--blue); }
+.progress li.active::before { background: linear-gradient(90deg, var(--blue) 30%, #c9d0f7 50%, var(--blue) 70%); background-size: 200% 100%; animation: flow 1.6s linear infinite; }
+@keyframes flow { to { background-position: -200% 0; } }
+.paid-state { display: grid; gap: 8px; justify-items: center; text-align: center; padding: 36px 0 20px; }
+.paid-state svg { width: 92px; height: 92px; margin-bottom: 8px; animation: pop .45s cubic-bezier(.2, 1.5, .4, 1) both; }
+.paid-state circle { fill: #12805c; }
+.paid-state path { fill: none; stroke: #fff; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 42; animation: draw .45s .3s ease-out both; }
+.paid-state strong { font-size: 2rem; letter-spacing: -.035em; }
+@keyframes pop { from { transform: scale(.4); opacity: 0; } }
+@keyframes draw { from { stroke-dashoffset: 42; } }
+@media (max-width: 480px) {
+  .pay-page { padding: 0; align-items: stretch; background: #fff; }
+  .pay-page .pay-card { border-radius: 0; box-shadow: none; min-height: 100dvh; }
+}

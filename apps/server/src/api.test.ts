@@ -65,8 +65,9 @@ describe("invoice API and persistence", () => {
     expect(invoice).toMatchObject({ amount: "10", paidAmount: "0", token: XLM, status: "pending", metadata: {} });
     expect(parseInvoiceAddress(invoice.address)).toEqual({ vault, invoiceId: BigInt(invoice.id) });
     expect(invoice.payUri).toBe(`http://localhost/pay/${invoice.id}`);
-    expect(await (await app.request("/api/invoices")).json()).toEqual([invoice]);
-    expect(await (await app.request(`/api/invoices/${invoice.id}`)).json()).toEqual({ ...invoice, payments: [], refunds: [], refundableAmount: "0" });
+    expect((await app.request("/api/invoices")).status).toBe(401);
+    expect(await (await app.request("/api/invoices", { headers: { Authorization: "Bearer key" } })).json()).toEqual([invoice]);
+    expect(await (await app.request(`/api/invoices/${invoice.id}`)).json()).toEqual({ ...invoice, payments: [], refunds: [], conversions: [], crossChain: [], refundableAmount: "0", merchantName: "Demo merchant", vault });
     expect((await post(`/api/invoices/${invoice.id}/refund`, { amount: "10" })).status).toBe(202);
     expect(queue).toHaveBeenCalledWith(invoice.id, "10");
   });
@@ -79,7 +80,7 @@ describe("invoice API and persistence", () => {
     const lockQuotes = vi.fn(async () => quotes);
     app = createApi(store, config, queue, {
       lockQuotes,
-      guardStatus: vi.fn(), balances: vi.fn(), sweep: vi.fn(), isSubmitting: vi.fn(),
+      guardStatus: vi.fn(), balances: vi.fn(), sweep: vi.fn(), isSubmitting: vi.fn(), balance: vi.fn(),
     });
     const response = await post("/api/invoices", { currency: "USD", amountUsd: "100", expiresInSec: 60 });
     expect(response.status).toBe(201);

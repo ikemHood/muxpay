@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>House Blend | Fern &amp; Pine Coffee</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f7efdc; color: #23180f; font: 17px/1.6 Georgia, "Times New Roman", serif; }
+    .strip { background: #1f5b46; color: #f7efdc; text-align: center; padding: 8px 16px; font-size: .85rem; letter-spacing: .04em; }
+    header, main, footer { max-width: 1040px; margin: 0 auto; padding-inline: 24px; }
+    header { display: flex; justify-content: space-between; align-items: center; padding-block: 24px; gap: 16px; flex-wrap: wrap; }
+    .name { font-size: 1.7rem; font-style: italic; font-weight: 700; color: #1f5b46; }
+    header span:last-child { font-size: .8rem; text-transform: uppercase; letter-spacing: .18em; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; align-items: center; padding-block: 24px 56px; }
+    .art { background: #e3d5b4; padding: 40px; display: grid; place-items: center; }
+    .art svg { width: min(100%, 260px); }
+    h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); line-height: 1.05; font-weight: 400; margin: 0 0 8px; }
+    .origin { text-transform: uppercase; letter-spacing: .16em; font-size: .78rem; color: #7a4526; margin: 0; }
+    .price { font-size: 2rem; margin: 20px 0; }
+    .price small { font-size: .9rem; color: #6b5a46; }
+    ul { padding: 0; list-style: none; border-top: 1px solid #cdbb95; margin: 28px 0 0; font-size: .95rem; }
+    li { border-bottom: 1px solid #cdbb95; padding: 9px 0; }
+    .buy { min-height: 52px; }
+    .setup { background: #fff8e8; border: 1px dashed #7a4526; padding: 12px 16px; font-size: .9rem; }
+    .thanks { background: #1f5b46; color: #f7efdc; padding: 22px 24px; }
+    .thanks h2 { margin: 0 0 4px; font-weight: 400; font-size: 1.6rem; }
+    .thanks p { margin: 0; overflow-wrap: anywhere; }
+    footer { border-top: 1px solid #cdbb95; padding-block: 24px 40px; font-size: .85rem; color: #6b5a46; }
+    @media (max-width: 720px) { main { grid-template-columns: minmax(0, 1fr); gap: 28px; } .art { padding: 24px; } .art svg { width: 180px; } }
+  </style>
+</head>
+<body>
+  <div class="strip">Roasted to order every Tuesday</div>
+  <header><span class="name">Fern &amp; Pine</span><span>Small batch coffee</span></header>
+  <main>
+    <div class="art">
+      <svg viewBox="0 0 220 280" role="img" aria-label="A green bag of Fern and Pine house blend">
+        <ellipse cx="116" cy="266" rx="92" ry="10" fill="#cdbb95"/>
+        <path d="M34 52h152l12 206a10 10 0 0 1-10 10H32a10 10 0 0 1-10-10z" fill="#1f5b46"/>
+        <path d="M150 52h36l12 206a10 10 0 0 1-10 10h-30z" fill="#174635"/>
+        <path d="M30 22h160v34H30z" fill="#2a7359"/><path d="M30 44h160v12H30z" fill="#174635"/>
+        <rect x="52" y="104" width="100" height="112" rx="6" fill="#f7efdc"/>
+        <path d="M102 124c26 14 26 48 0 64-26-16-26-50 0-64z" fill="#7a4526"/>
+        <path d="M102 126c-9 20 9 38 0 60" fill="none" stroke="#f7efdc" stroke-width="4"/>
+        <path d="M74 202h56" stroke="#7a4526" stroke-width="5" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div>
+      <p class="origin">Whole bean</p>
+      <h1>House blend</h1>
+      <p>Cocoa, toasted hazelnut and a little orange. The one we drink all day.</p>
+      <p class="price">$14.00 <small>/ 250 g</small></p>
+      <div class="buy" id="buy"><!-- muxpay --></div>
+      <div class="thanks" id="thanks" role="status" tabindex="-1" hidden>
+        <h2>Thank you for your order</h2>
+        <p>Your beans go out after Tuesday's roast. Order reference <b id="reference"></b></p>
+      </div>
+      <ul><li>Roast: medium</li><li>Good for filter and espresso</li><li>Free delivery on two bags or more</li></ul>
+    </div>
+  </main>
+  <footer>Fern &amp; Pine is a demo shop for MuxPay.</footer>
+  <script>
+    // Interface only. A real shop confirms the order on its server before shipping.
+    window.addEventListener("muxpay:paid", (event) => {
+      document.getElementById("reference").textContent = event.detail.invoiceId;
+      document.getElementById("buy").hidden = true;
+      document.getElementById("thanks").hidden = false;
+    });
+  </script>
+</body>
+</html>
