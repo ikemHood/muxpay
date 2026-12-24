@@ -19,6 +19,8 @@ export interface Config {
   facilitator?: { secret: string; maxFeeStroops: number };
   /** Present when merchants can get their own vault. */
   vaultDeploy?: { wasmHash: string; router: string };
+  /** RefundSwap contract, which returns converted sales in the token the customer paid with. */
+  refundSwap?: string;
   trustProxy?: boolean;
   /** The address visitors use, when a proxy in front replaces the Host header. */
   publicUrl?: string;
@@ -68,9 +70,11 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     (token === XLM || (tokenKeys[token] && tokenKeys[token] !== "USDC")));
   const wasmHash = env.VAULT_WASM_HASH;
   if (wasmHash && !/^[0-9a-f]{64}$/.test(wasmHash)) throw new Error("Invalid VAULT_WASM_HASH");
+  const refundSwap = env.REFUND_SWAP_ID || undefined;
+  if (refundSwap && !StrKey.isValidContract(refundSwap)) throw new Error("Invalid REFUND_SWAP_ID");
   const router = env.SOROSWAP_ROUTER_ID || SOROSWAP;
   return {
-    vault, acceptedTokens, port, startLedger,
+    vault, acceptedTokens, port, startLedger, refundSwap,
     treasury: guard && settlement ? { guard, settlement, tokenKeys } : undefined,
     rpcUrl: env.RPC_URL || TESTNET_RPC,
     dbPath: env.DB_PATH || "./muxpay.db",

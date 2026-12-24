@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { Health, Invoice, InvoiceDetail, Merchant, Refund } from "@muxpay/sdk/types";
+import type { ReactNode } from "react";
+import type { Health, Invoice, InvoiceDetail, Merchant, PaymentRefund, Refund } from "@muxpay/sdk/types";
 import { api, errorMessage } from "../api";
 import {
-  arcExplorer, fromArc, invoiceAmount, paidWith, shortAddress, shortDate, tokenAmount, txExplorer, usd,
+  arcExplorer, fromArc, invoiceAmount, paidWith, shortAddress, shortDate, tokenAmount, tokenName, txExplorer, usd,
 } from "../format";
 import { Dialog, Spinner, Status, usePoll } from "../ui";
 import type { Data } from "./Dashboard";
@@ -110,7 +111,8 @@ export function PaymentDetail({ id, merchant, health, onClose }: {
             {conversion.status === "succeeded" && conversion.amountOut && conversion.outputToken
               ? <>Converted to {tokenAmount(conversion.amountOut, conversion.outputToken, settlement)}. <a href={txExplorer + conversion.txHash} target="_blank" rel="noreferrer">View conversion</a></>
               : conversion.status === "skipped"
-                ? conversion.reason === "ConvertedManually" ? "Converted by hand from your balance." : "Check this conversion on the explorer."
+                ? conversion.reason === "ConvertedManually" ? "Converted by hand from your balance."
+                  : conversion.reason === "Refunded" ? "Refunded before it was converted." : "Check this conversion on the explorer."
                 : conversion.reason ? `Waiting to convert: ${conversionReasons[conversion.reason] ?? "the last attempt failed"}. Trying again automatically.`
                 : "Converting to dollars…"}
           </p>)}
@@ -129,12 +131,13 @@ export function PaymentDetail({ id, merchant, health, onClose }: {
       {invoice.refunds.length > 0 && <>
         <h3>Refunds</h3>
         <ul className="events">{invoice.refunds.map((refund) => <li key={refund.txHash}>
-          <span><b>{tokenAmount(refund.amount, invoice.token, settlement)}</b> to {shortAddress(refund.to)} · {refund.status}</span>
+          <span><b>{refund.payoutToken && refund.payoutAmount ? tokenAmount(refund.payoutAmount, refund.payoutToken, settlement)
+            : tokenAmount(refund.amount, refund.token, settlement)}</b> to {shortAddress(refund.to)} · {refund.status}</span>
           {refund.status === "succeeded" && <a href={txExplorer + refund.txHash} target="_blank" rel="noreferrer">View refund</a>}
         </li>)}</ul>
       </>}
 
-      <RefundAction invoice={invoice} merchant={merchant} health={health} onSent={order.reload} />
+      <Refunds invoice={invoice} merchant={merchant} health={health} onSent={order.reload} />
       {order.error && <p className="notice" role="status">{order.error}</p>}
 
       <details className="ids">
@@ -151,34 +154,61 @@ export function PaymentDetail({ id, merchant, health, onClose }: {
   </Dialog>;
 }
 
+const refundReasons: Partial<Record<NonNullable<PaymentRefund["unavailable"]>, string>> = {
+  converting: "This payment is being converted. You can refund it in a minute.",
+  proceeds_unknown: "We don't know how much this payment was converted to. To refund it, withdraw the money on the Balance page and send it from your wallet.",
+  cross_chain: "This payment came from Arc. To refund it, withdraw the money on the Balance page and send it to the customer yourself.",
+  swap_disabled: "This payment was converted to dollars. To refund it, withdraw the money on the Balance page and send it from your wallet.",
+};
+
+function Refunds({ invoice, ...rest }: { invoice: InvoiceDetail; merchant: Merchant; health?: Health; onSent: () => void }) {
+  const settlement = rest.health?.settlement;
+  if (invoice.paymentRefunds) return <>{invoice.paymentRefunds.map((payment) => {
+    // A refund the merchant has not signed yet can be picked up again.
+    const spend = payment.spend ?? invoice.refunds.find(({ eventId, status }) => eventId === payment.eventId && status === "pending");
+    const swapped = spend && spend.token !== payment.token;
+    const cost = spend && tokenAmount(spend.amount, spend.token, settlement);
+    return <RefundAction key={payment.eventId} {...rest} invoice={invoice} request={{ eventId: payment.eventId }}
+      label={spend && (swapped ? `${usd(spend.amount)} in ${tokenName(payment.token, settlement)}` : cost)}
+      unavailable={payment.unavailable && refundReasons[payment.unavailable]}>
+      {swapped ? <>This takes <b>{cost}</b> from your vault, swaps it back to {tokenName(payment.token, settlement)} at today's price
+        and sends it to <b>{shortAddress(payment.to)}</b>. The customer may get slightly more or less {tokenName(payment.token, settlement)} than they paid.</>
+        : <>Send <b>{cost}</b> back to <b>{shortAddress(payment.to)}</b>.</>}
+    </RefundAction>;
+  })}</>;
+
+  const amount = BigInt(invoice.refundableAmount);
+  const label = tokenAmount(invoice.refundableAmount, invoice.token, settlement);
+  const payer = invoice.payments.find(({ token }) => token === invoice.token)?.from;
+  const full = BigInt(invoice.paidAmount) - BigInt(invoice.refundedAmount);
+  return <RefundAction {...rest} invoice={invoice} label={amount > 0n ? label : undefined}
+    request={full > amount ? { amount: invoice.refundableAmount } : {}}>
+    Send <b>{label}</b> back{payer ? <> to <b>{shortAddress(payer)}</b></> : " to the payer"}.
+  </RefundAction>;
+}
+
 /** Refunds are signed by the merchant's own wallet. The server only prepares them. */
-function RefundAction({ invoice, merchant, health, onSent }: {
+function RefundAction({ invoice, merchant, health, onSent, request, label, unavailable, children }: {
   invoice: InvoiceDetail; merchant: Merchant; health?: Health; onSent: () => void;
+  request: { amount?: string; eventId?: string }; label?: string; unavailable?: string; children: ReactNode;
 }) {
   const [review, setReview] = useState(false);
   const [step, setStep] = useState("");
   const [error, setError] = useState("");
   const [sent, setSent] = useState("");
 
-  if (invoice.currency === "USD") {
-    return invoice.paidAmount === "0" ? null : <p className="hint">
-      Dollar orders can't be refunded from here yet. To refund one, withdraw the money on the Balance page and send it from your wallet.</p>;
-  }
-  const amount = BigInt(invoice.refundableAmount);
-  const label = tokenAmount(invoice.refundableAmount, invoice.token, health?.settlement);
-  const payer = invoice.payments.find(({ token }) => token === invoice.token)?.from;
   const state = invoice.refunds.find(({ txHash }) => txHash === sent)?.status;
   if (sent) return <p className="notice" role="status">
     {state === "succeeded" ? "Refund complete." : state === "failed" ? "The refund failed. No money moved." : "Refund sent. Confirming…"}
   </p>;
-  if (amount <= 0n || !health) return null;
+  if (unavailable) return <p className="hint">{unavailable}</p>;
+  if (!label || !health) return null;
 
   async function refund() {
     setError("");
     try {
       setStep("Preparing…");
-      const full = BigInt(invoice.paidAmount) - BigInt(invoice.refundedAmount);
-      const result = await api<Refund>(`invoices/${invoice.id}/refund`, full > amount ? { amount: invoice.refundableAmount } : {});
+      const result = await api<Refund>(`invoices/${invoice.id}/refund`, request);
       if (result.unsignedXdr) {
         setStep("Approve it in your wallet…");
         const { signRefund } = await import("../wallet");
@@ -195,7 +225,7 @@ function RefundAction({ invoice, merchant, health, onSent }: {
 
   return <div className="stack">
     {review ? <div className="review">
-      <p>Send <b>{label}</b> back{payer ? <> to <b>{shortAddress(payer)}</b></> : " to the payer"}. You approve it in your wallet, and it can't be undone.</p>
+      <p>{children} You approve it in your wallet, and it can't be undone.</p>
       <div className="row">
         <button className="btn dark" type="button" disabled={Boolean(step)} onClick={() => void refund()}>{step || "Sign refund"}</button>
         <button className="btn ghost" type="button" disabled={Boolean(step)} onClick={() => setReview(false)}>Cancel</button>

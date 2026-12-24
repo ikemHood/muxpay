@@ -12,16 +12,18 @@ Everything here is on Stellar testnet. The vault below is the default merchant's
 | --- | --- |
 | Default vault | `CAHP24OWYGLTYPG2EWSABZOGCEMGJK4DYPW4PJJRTTNEJA7WI56Z6MT6` |
 | PriceGuard | `CCZLP7URTGV6L6SB6Y7ELI7ZFCXD2S4I3ENTQEPG6636Y7CQFBHV2O2Q` |
+| RefundSwap | `CALCLWZKDEKCOFSCX4L7DCPMERGT4KOAJJOJ3EENMBZ6QZC7OUXSL4EY` |
 | mUSDC SAC | `CBFXA5XOLFRJHMXRLL6PXMGBE4S3PSGGYCYTJ4OO7VM645SAX26M6S2A` |
 | XLM/mUSDC pair | `CD27SSOPJKZCPGP7NOWAHIT3GSRHK2UGYUNHMEHJZYQIFYMS4H4BBXZD` |
 
-A script ran a new merchant through the live site, on vault `CAVPUL56V6MJDRMUF4JY2BXMYLXHJL77EENEYL5RD5F35LWUPC2JZR3G`:
+A script ran a new merchant through the live site, on vault `CASAQZPTS4DKVV63O2QJDMZUJGST7CN6BZ4SSFXFJUCQF6GFTZNVL2Q2`. It sold a $0.50 product twice, withdrew one sale and refunded the other. The refunded customer had paid 4.268 XLM and got 4.2424322 XLM back:
 
 | Step | Stellar Expert |
 | --- | --- |
-| Customer pays in XLM | [e29dd148…12486404](https://stellar.expert/explorer/testnet/tx/e29dd148fa84674c148fabcdf75f107994adf186d887e727fff74cf112486404) |
-| Automatic conversion to mUSDC | [95e218dc…543b9060](https://stellar.expert/explorer/testnet/tx/95e218dce38d8559248700e636d67255be7f4986c05756795f39fb62543b9060) |
-| Merchant withdraws mUSDC | [61632561…24102eb3](https://stellar.expert/explorer/testnet/tx/616325619c74c68d8ac2b1d5c2c8457df5c02e1792f50b3ba524894524102eb3) |
+| Customer pays in XLM | [9f4d445b…8fed797d](https://stellar.expert/explorer/testnet/tx/9f4d445bccfa42a15d6f7ad2b3fc663f12e25e28701e55ead43252318fed797d) |
+| Automatic conversion to mUSDC | [8d7f73d1…fe47e308](https://stellar.expert/explorer/testnet/tx/8d7f73d178b93aacc96705d897ff8fa684b1fd96e209da4b9ca417b9fe47e308) |
+| Merchant refunds the second sale in XLM | [caf37794…057b2268](https://stellar.expert/explorer/testnet/tx/caf377942ee683cbcd3327ed5b3bd1f6009b88808bedfe9d8b07800f057b2268) |
+| Merchant withdraws mUSDC | [36f94501…11fa2c9f](https://stellar.expert/explorer/testnet/tx/36f94501f028adc930b37d055b5c278c1f1f52e9e1bcd57c18c7bee811fa2c9f) |
 
 The rest of this page covers the development deployment.
 
@@ -31,6 +33,7 @@ The rest of this page covers the development deployment.
 | --- | --- |
 | Vault | `CCKYIDRB4ILLUK7QMP2GY2DHBTYW7KNYCWY6PHAABVJLQAYJS3UEZ26J` |
 | PriceGuard | `CBY2IOXAMPG6EWQJ73CVIPMIC7DCCMKFXTRBVH5T4SJUSATRNLKLOZ6N` |
+| RefundSwap | `CAVQ6CRZUZNZUMEWQJU3PDEYUBCDENSWLO5ZO6YI3GDJSCHFNFUUOEY7` |
 | Native XLM SAC | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
 | mUSDC SAC | `CBCDL7SRYT74MZLW7GAZDJWUXM73QTJHLDZXEGDC74RF42FOW35TF2S6` |
 | Circle USDC SAC | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
@@ -64,12 +67,13 @@ Oracle contracts are listed in [Price guard](price-guard.md), CCTP contracts in 
 
 ## New merchant, start to finish
 
-`npm run demo:merchant` signs in with a new account, waits for its vault, sells a $0.50 product and withdraws the proceeds. It also checks that MuxPay's own key cannot refund, withdraw or reconfigure the vault. Run on vault `CDBSVNTN2K572OFX2OWEILUIRJFWYW7Y2QDKBPVRQVGDMSUMHWWXWLCJ`, created in about 10 seconds:
+`npm run demo:merchant` signs in with a new account, waits for its vault, sells a $0.50 product twice, refunds one sale and withdraws the other. It also checks that MuxPay's own key cannot refund, withdraw or reconfigure the vault. Run on vault `CDBSVNTN2K572OFX2OWEILUIRJFWYW7Y2QDKBPVRQVGDMSUMHWWXWLCJ`, created in about 10 seconds. The refund is from a later run:
 
 | Step | Stellar Expert |
 | --- | --- |
 | Customer pays in XLM | [851ce418…e24f27](https://stellar.expert/explorer/testnet/tx/851ce418e83daa1a43dbca3759a58681835b2726d72a659fa8d0ba2fabe24f27) |
 | Automatic conversion to mUSDC | [6ba900e3…be648e](https://stellar.expert/explorer/testnet/tx/6ba900e357ae00b45e618d43d0440aeae6b38102fc24edce6256714e35be648e) |
+| Merchant refunds a converted sale in XLM | [df317260…071fad2c](https://stellar.expert/explorer/testnet/tx/df3172607ab0fba766c368ff91cdc6fb1df2d351fa7eb5e3c87b6424071fad2c) |
 | Merchant withdraws mUSDC | [d5ad3fc7…5158da](https://stellar.expert/explorer/testnet/tx/d5ad3fc7084d491cc9d4b9f87b03807a5b2c94ffee9d7cfce7c16f6afa5158da) |
 
 ## Cross-chain payment

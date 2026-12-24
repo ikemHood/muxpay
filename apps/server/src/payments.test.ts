@@ -67,6 +67,9 @@ describe("cross-chain payments", () => {
     store.recordPayment({ ...event, amount: 100n, toMuxedId: BigInt(id) }, "one", new Date().toISOString());
     expect(store.invoice(id)!.status).toBe("paid");
     expect(store.refundBalance(store.invoice(id)!)).toEqual({ originalPayer: undefined, remaining: 0n });
+    const usd = store.create("100", XLM, "", 3600, quotes).id;
+    store.recordPayment({ ...event, amount: 50n, toMuxedId: BigInt(usd) }, "two", new Date().toISOString());
+    expect(store.paymentRefunds(usd, true)).toMatchObject([{ eventId: "two", unavailable: "cross_chain" }]);
   });
 
   it("lets payers register transfers without the API key but nothing else", async () => {

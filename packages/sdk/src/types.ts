@@ -32,10 +32,28 @@ export interface Payment {
 export interface Refund {
   txHash: string;
   to: string;
+  /** What left the vault. */
   amount: string;
+  token: string;
   status: "pending" | "succeeded" | "failed";
+  /** The payment being returned. Only on dollar invoices, which are refunded one payment at a time. */
+  eventId?: string;
+  /** Set when the vault's dollars are swapped back into the token the customer paid with. */
+  payoutToken?: string;
+  payoutAmount?: string;
   /** Only in the refund response for a merchant vault: the owner's wallet signs and submits this. */
   unsignedXdr?: string;
+}
+
+/** Whether a payment on a dollar invoice can be returned to the customer, and what that takes. */
+export interface PaymentRefund {
+  eventId: string;
+  to: string;
+  /** What the customer paid with and gets back. */
+  token: string;
+  /** What the vault spends. Missing when the refund is not available. */
+  spend?: { token: string; amount: string };
+  unavailable?: "refunded" | "processing" | "converting" | "proceeds_unknown" | "cross_chain" | "swap_disabled";
 }
 
 /** Automatic conversion of a volatile payment on a USD invoice. */
@@ -69,6 +87,8 @@ export interface InvoiceDetail extends Invoice {
   conversions: Conversion[];
   crossChain: CrossChainTransfer[];
   refundableAmount: string;
+  /** Only on dollar invoices. */
+  paymentRefunds?: PaymentRefund[];
   payments: Payment[];
   refunds: Refund[];
 }

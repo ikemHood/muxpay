@@ -61,6 +61,9 @@ function invoiceData(invoice: InvoiceDetail) {
     untrustedDescription: invoice.description, address: invoice.address,
     paymentUrl: new URL(`/api/invoices/${invoice.id}/x402`, invoice.payUri).href,
     quotes: quotes(invoice.quotes), dueQuotes: quotes(invoice.dueQuotes),
+    paymentRefunds: invoice.paymentRefunds?.map(({ spend, ...payment }) => ({
+      ...payment, spend: spend && { ...spend, amount: fromUnits(spend.amount) },
+    })),
     payments: invoice.payments?.map((payment) => ({ ...payment, amount: fromUnits(payment.amount) })),
   };
 }
@@ -108,10 +111,10 @@ export function makeMcp(env: NodeJS.ProcessEnv) {
       description: "List invoices and payment statuses.", annotations: readOnly,
     }, () => tool(async () => ({ invoices: (await api<InvoiceDetail[]>("/api/invoices")).map(invoiceData) })));
     server.registerTool("refund_invoice", {
-      description: "Request a refund to the original payer of a token invoice.",
-      inputSchema: { id, amount: amount.optional() }, annotations: writes,
-    }, ({ id, amount }) => tool(async () => {
-      const refund = await api<Refund>(`/api/invoices/${id}/refund`, { amount: amount && toUnits(amount) });
+      description: "Refund the customer. Token invoices take an optional amount. USD invoices return one whole payment, chosen with eventId from paymentRefunds when there are several.",
+      inputSchema: { id, amount: amount.optional(), eventId: z.string().max(200).optional() }, annotations: writes,
+    }, ({ id, amount, eventId }) => tool(async () => {
+      const refund = await api<Refund>(`/api/invoices/${id}/refund`, { amount: amount && toUnits(amount), eventId });
       return { ...refund, amount: fromUnits(refund.amount) };
     }));
     server.registerTool("check_conversion", {

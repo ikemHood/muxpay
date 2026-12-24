@@ -4,7 +4,7 @@ import { lockedValuation } from "@muxpay/sdk/quotes";
 import type { TransferEvent } from "@muxpay/sdk";
 import { CCTP_FORWARDER } from "@muxpay/sdk/cctp";
 import type {
-  Conversion, CrossChainTransfer, Invoice, InvoiceStatus, LockedQuote, Merchant, Payment, Product, Refund, WebhookEvent,
+  Conversion, CrossChainTransfer, Invoice, InvoiceStatus, LockedQuote, Merchant, Payment, PaymentRefund, Product, Refund, WebhookEvent,
 } from "@muxpay/sdk/types";
 
 type Row = Record<string, SQLOutputValue>;
@@ -27,8 +27,10 @@ const BATCH_SIZE = 5;
 
 export type InvoiceRow = Omit<Invoice, "address" | "payUri" | "metadata" | "currency" | "amountUsd" | "quotes" | "dueQuotes"> &
   { metadata: string; merchantId: string; productId: string | null };
-export interface RefundRow extends Omit<Refund, "unsignedXdr"> {
+export interface RefundRow extends Omit<Refund, "unsignedXdr" | "eventId" | "payoutToken" | "payoutAmount"> {
   invoiceId: string;
+  eventId: string | null;
+  payoutToken: string | null;
   vault: string;
   /** Signed by the server, which resubmits it. Null when the vault owner signs. */
   envelope: string | null;
@@ -101,7 +103,8 @@ const selectInvoices = `SELECT CAST(id AS TEXT) AS id, amount, token, descriptio
   paid_amount AS paidAmount, refunded_amount AS refundedAmount, created_at AS createdAt,
   expires_at AS expiresAt, metadata, merchant_id AS merchantId, product_id AS productId FROM invoices`;
 const selectRefunds = `SELECT tx_hash AS txHash, CAST(invoice_id AS TEXT) AS invoiceId, recipient AS "to",
-  amount, status, vault, envelope, unsigned_xdr AS unsignedXdr, expires_at AS expiresAt FROM refunds`;
+  amount, coalesce(token, (SELECT token FROM invoices WHERE id = invoice_id)) AS token, status, vault, envelope,
+  unsigned_xdr AS unsignedXdr, expires_at AS expiresAt, event_id AS eventId, payout_token AS payoutToken FROM refunds`;
 const selectMerchants = `SELECT id, address, name, vault, vault_status AS vaultStatus,
   api_key_hash AS apiKeyHash, created_at AS createdAt FROM merchants`;
 const selectProducts = `SELECT id, merchant_id AS merchantId, name, description, price_usd AS priceUsd,
@@ -178,6 +181,9 @@ export class Store {
     this.addColumn("invoices", "product_id", "TEXT");
     this.addColumn("refunds", "vault", "TEXT");
     this.addColumn("refunds", "unsigned_xdr", "TEXT");
+    for (const column of ["token", "event_id", "payout_token", "payout_amount"]) this.addColumn("refunds", column, "TEXT");
+    // 0 for a transfer that arrived too late to count towards its dollar invoice.
+    this.addColumn("payments", "counted", "INTEGER NOT NULL DEFAULT 1");
     db.prepare("UPDATE refunds SET vault = ? WHERE vault IS NULL").run(vault);
     db.exec(`
       CREATE INDEX IF NOT EXISTS invoices_merchant ON invoices(merchant_id);
@@ -445,7 +451,10 @@ export class Store {
     const usd = this.usdInvoice(id);
     let paid: bigint;
     if (usd) {
-      if (!(Date.parse(closedAt) < invoice.expiresAt) || !usd.quotes.some((quote) => quote.token === event.token)) return;
+      if (!(Date.parse(closedAt) < invoice.expiresAt) || !usd.quotes.some((quote) => quote.token === event.token)) {
+        this.db.prepare("UPDATE payments SET counted = 0 WHERE tx_hash = ? AND event_id = ?").run(event.txHash, eventId);
+        return;
+      }
       usd.totals[event.token] = (BigInt(usd.totals[event.token] ?? "0") + event.amount).toString();
       this.db.prepare("UPDATE usd_invoices SET totals = ? WHERE invoice_id = ?").run(JSON.stringify(usd.totals), id);
       if (this.autoConvert.includes(event.token)) {
@@ -485,12 +494,16 @@ export class Store {
     // An already signed conversion must be settled before another one uses the operator account.
     return this.db.prepare(`SELECT c.event_id AS eventId, m.vault, c.token, c.amount, c.attempts, c.tx_hash AS txHash,
       c.expires_at AS expiresAt FROM conversions c JOIN invoices i ON i.id = c.invoice_id JOIN merchants m ON m.id = i.merchant_id
-      WHERE c.status = 'pending' AND (c.tx_hash IS NOT NULL OR c.next_attempt_at <= ?)
+      WHERE c.status = 'pending' AND (c.tx_hash IS NOT NULL OR (c.next_attempt_at <= ? AND NOT EXISTS
+        (SELECT 1 FROM refunds r WHERE r.event_id = c.event_id AND r.status = 'pending')))
       ORDER BY c.tx_hash IS NULL, c.next_attempt_at, c.rowid LIMIT 1`).get(Date.now()) as ConversionRow | undefined;
   }
 
   signConversion(eventId: string, txHash: string, expiresAt: number) {
-    this.db.prepare("UPDATE conversions SET tx_hash = ?, expires_at = ? WHERE event_id = ?").run(txHash, expiresAt, eventId);
+    // A refund may have been prepared while this was being signed. Only one of them may spend the payment.
+    const signed = this.db.prepare(`UPDATE conversions SET tx_hash = ?, expires_at = ? WHERE event_id = ? AND NOT EXISTS
+      (SELECT 1 FROM refunds r WHERE r.event_id = conversions.event_id AND r.status != 'failed')`).run(txHash, expiresAt, eventId);
+    if (signed.changes === 0) throw new Error("This payment is being refunded");
   }
 
   finishConversion(eventId: string, amountOut: string, outputToken: string) {
@@ -562,8 +575,44 @@ export class Store {
   }
 
   refunds(id: string): Refund[] {
-    return this.db.prepare(`SELECT tx_hash AS txHash, recipient AS "to", amount, status
-      FROM refunds WHERE invoice_id = ? ORDER BY rowid DESC`).all(id) as (Record<string, SQLOutputValue> & Refund)[];
+    return (this.db.prepare(`SELECT tx_hash AS txHash, recipient AS "to", amount,
+      coalesce(token, (SELECT token FROM invoices WHERE id = invoice_id)) AS token, status, event_id AS eventId,
+      payout_token AS payoutToken, payout_amount AS payoutAmount FROM refunds WHERE invoice_id = ? ORDER BY rowid DESC`)
+      .all(id) as (Record<string, SQLOutputValue> & Refund)[]).map(dropNulls);
+  }
+
+  /** How each payment on a dollar invoice can be returned: as it came, or by swapping its proceeds back. */
+  paymentRefunds(id: string, canSwap: boolean): PaymentRefund[] {
+    const rows = this.db.prepare(`SELECT p.event_id AS eventId, p.sender AS "to", p.token, p.amount,
+      c.status AS conversion, c.tx_hash AS conversionTx, c.amount_out AS amountOut, c.output_token AS outputToken,
+      (SELECT status FROM refunds r WHERE r.event_id = p.event_id AND r.status != 'failed') AS refund
+      FROM payments p LEFT JOIN conversions c ON c.event_id = p.event_id
+      WHERE p.invoice_id = ? ORDER BY p.ledger, p.event_id`).all(id) as Record<string, string | null>[];
+    return rows.map((row) => {
+      const payment = { eventId: row.eventId!, to: row.to!, token: row.token! };
+      const no = (unavailable: PaymentRefund["unavailable"]) => ({ ...payment, unavailable });
+      if (row.refund) return no(row.refund === "pending" ? "processing" : "refunded");
+      // Circle's forwarder is not the customer. Refunding it would strand the money.
+      if (payment.to === CCTP_FORWARDER) return no("cross_chain");
+      if (row.conversion === "skipped") return no("proceeds_unknown");
+      if (row.conversion === "pending" && row.conversionTx) return no("converting");
+      if (row.conversion !== "succeeded") return { ...payment, spend: { token: payment.token, amount: row.amount! } };
+      return canSwap ? { ...payment, spend: { token: row.outputToken!, amount: row.amountOut! } } : no("swap_disabled");
+    });
+  }
+
+  /** The dollars each unrefunded payment counted for. The last one takes the rounding remainder. */
+  private paymentValue(invoice: InvoiceRow, eventId: string) {
+    const usd = this.usdInvoice(invoice.id)!;
+    const open = this.db.prepare(`SELECT event_id AS eventId, token, amount FROM payments p WHERE invoice_id = ? AND counted = 1
+      AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.event_id = p.event_id AND r.status = 'succeeded' AND r.event_id != ?)`)
+      .all(invoice.id, eventId) as { eventId: string; token: string; amount: string }[];
+    const payment = open.find((row) => row.eventId === eventId);
+    if (!payment) return 0n;
+    const remaining = BigInt(invoice.paidAmount) - BigInt(invoice.refundedAmount);
+    if (open.length === 1) return remaining;
+    const { paid } = lockedValuation(BigInt(invoice.amount), usd.quotes, { [payment.token]: payment.amount });
+    return paid < remaining ? paid : remaining;
   }
 
   pendingRefund(vault: string) {
@@ -576,24 +625,30 @@ export class Store {
 
   queueRefund(refund: RefundRow) {
     return this.db.prepare(`INSERT OR IGNORE INTO refunds
-      (tx_hash, invoice_id, recipient, amount, vault, envelope, unsigned_xdr, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(refund.txHash, refund.invoiceId, refund.to, refund.amount, refund.vault, refund.envelope, refund.unsignedXdr,
-        refund.expiresAt).changes !== 0;
+      (tx_hash, invoice_id, recipient, amount, token, vault, envelope, unsigned_xdr, expires_at, event_id, payout_token)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(refund.txHash, refund.invoiceId, refund.to, refund.amount, refund.token, refund.vault, refund.envelope,
+        refund.unsignedXdr, refund.expiresAt, refund.eventId, refund.payoutToken).changes !== 0;
   }
 
-  finishRefund(refund: RefundRow, success: boolean) {
+  finishRefund(refund: RefundRow, success: boolean, payoutAmount: string | null = null) {
     this.transaction(() => {
-      const updated = this.db.prepare(`UPDATE refunds SET status = ?, envelope = NULL, unsigned_xdr = NULL
-        WHERE tx_hash = ? AND status = 'pending'`).run(success ? "succeeded" : "failed", refund.txHash);
+      const updated = this.db.prepare(`UPDATE refunds SET status = ?, payout_amount = ?, envelope = NULL,
+        unsigned_xdr = NULL WHERE tx_hash = ? AND status = 'pending'`).run(success ? "succeeded" : "failed", payoutAmount, refund.txHash);
       if (!success || updated.changes === 0) return;
       const invoice = this.invoice(refund.invoiceId)!;
-      const refunded = BigInt(invoice.refundedAmount) + BigInt(refund.amount);
+      const value = refund.eventId ? this.paymentValue(invoice, refund.eventId) : BigInt(refund.amount);
+      const refunded = BigInt(invoice.refundedAmount) + value;
+      if (refund.eventId) {
+        this.db.prepare("UPDATE conversions SET status = 'skipped', reason = 'Refunded' WHERE event_id = ? AND status = 'pending'")
+          .run(refund.eventId);
+      }
       const status = paymentStatus(BigInt(invoice.amount), BigInt(invoice.paidAmount), refunded, invoice.expiresAt <= Date.now());
       this.db.prepare("UPDATE invoices SET refunded_amount = ?, status = ? WHERE id = ?")
         .run(refunded.toString(), status, invoice.id);
       this.enqueue({
         type: "invoice.refunded", invoiceId: invoice.id, txHash: refund.txHash,
-        amount: refund.amount, token: invoice.token, status,
+        amount: refund.amount, token: refund.token, status,
       });
     });
   }

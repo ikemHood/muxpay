@@ -17,7 +17,7 @@ const match = /^stellar (\d+)\.(\d+)\.(\d+)/.exec(version);
 if (!match || Number(match[1]) < 30 || (match[1] === "30" && match[2] === "0" && match[3] === "0")) {
   throw new Error("Set STELLAR_CLI to Stellar CLI v30.0.1 or newer");
 }
-for (const name of ["price-guard", "vault", "agent-wallet"]) {
+for (const name of ["price-guard", "vault", "agent-wallet", "refund-swap"]) {
   execFileSync(cli, ["contract", "build"], { cwd: resolve(root, "contracts", name), stdio: "inherit" });
 }
 
@@ -38,8 +38,9 @@ async function deploy(name: string, idVar: string, hashVar: string, constructorA
   const wasmHash = createHash("sha256").update(wasm).digest();
   const hash = wasmHash.toString("hex");
   const existing = process.env[idVar];
+  const probe: [string, ...xdr.ScVal[]] = name === "price_guard" ? ["feed", scSymbol("XLM")] : [name === "refund_swap" ? "router" : "owner"];
   if (existing && (keep || process.env[hashVar] === hash) &&
-      await read(new Contract(existing).call(name === "price_guard" ? "feed" : "owner", ...(name === "price_guard" ? [scSymbol("XLM")] : [])))
+      await read(new Contract(existing).call(...probe))
         .then(() => true, (error) => {
           if (error instanceof SimulationError && error.message.includes("MissingValue")) return false;
           throw error;
@@ -142,6 +143,8 @@ for (const [fn, args] of [
 const preview = scValToNative(await read(vault.call("guard_check", scAddress(XLM),
   scAmount(10_000_000n), scPath([XLM, settlement]))));
 console.log(`Demo pool preview: ${JSON.stringify(preview, (_, value) => typeof value === "bigint" ? value.toString() : value)}`);
+
+await deploy("refund_swap", "REFUND_SWAP_ID", "REFUND_SWAP_WASM_HASH", [scAddress(SOROSWAP)]);
 
 const agent = process.env.AGENT_SECRET ? Keypair.fromSecret(process.env.AGENT_SECRET) : Keypair.random();
 const facilitator = process.env.FACILITATOR_SECRET

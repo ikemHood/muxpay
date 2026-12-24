@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Account, Keypair, nativeToScVal, rpc, StrKey, Transaction, Networks, xdr } from "@stellar/stellar-sdk";
+import { Account, Keypair, nativeToScVal, rpc, scValToNative, StrKey, Transaction, Networks, xdr } from "@stellar/stellar-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { contractAddress, TESTNET_RPC, USDC, XLM } from "@muxpay/sdk/stellar";
 import { createApi } from "./api";
@@ -333,6 +333,117 @@ describe("refunds", () => {
     await makeRefunds(server, store, config).processPending();
     for (const id of [first, second, own]) expect(store.invoice(id)!.status).toBe("refunded");
     expect(store.pendingRefunds()).toEqual([]);
+  });
+
+  describe("of dollar sales", () => {
+    const swap = contract(20);
+    const settlement = contract(4);
+    const mixed = [...quotes, { token: USDC, label: "USDC", decimals: 7, amount: "100" }];
+    let balance = 1000n;
+    beforeEach(() => {
+      balance = 1000n;
+      prepare();
+      vi.spyOn(server, "simulateTransaction").mockImplementation(async () => ({
+        _parsed: true, transactionData: {}, result: { retval: nativeToScVal(balance, { type: "i128" }), auth: [] },
+      } as never));
+      const swapConfig = { ...config, refundSwap: swap };
+      app = createApi(store, swapConfig, makeRefunds(server, store, swapConfig).queue, treasury);
+    });
+    const sale = (account: { id: string }) => store.create("100", XLM, "", 3600, mixed, account.id).id;
+    const refund = (id: string, account: { cookie: Record<string, string> }, body = {}) =>
+      post(`/api/invoices/${id}/refund`, body, account.cookie);
+    const detail = async (id: string) => await (await app.request(`/api/invoices/${id}`)).json();
+    function convert(id: string, amountOut: string) {
+      store.signConversion(id, "sweep", 100);
+      store.finishConversion(id, amountOut, settlement);
+    }
+    /** The contract, function and arguments the owner is asked to sign. */
+    function call(unsignedXdr: string) {
+      const operation = new Transaction(unsignedXdr, Networks.TESTNET).operations[0];
+      if (operation.type !== "invokeHostFunction") throw new Error("Not a contract call");
+      const invocation = operation.func.type === "hostFunctionTypeInvokeContract" ? operation.func.invokeContract : undefined;
+      return [scValToNative(xdr.ScVal.scvAddress(invocation!.contractAddress)), String(invocation!.functionName),
+        ...[...invocation!.args].map(scValToNative)];
+    }
+    const settle = (returnValue?: xdr.ScVal) => {
+      vi.spyOn(server, "getTransaction").mockResolvedValue({ status: "SUCCESS", returnValue } as never);
+      return makeRefunds(server, store, config).processPending();
+    };
+
+    it("swaps a converted sale back into the token the customer paid with", async () => {
+      const a = await merchant(10);
+      const id = sale(a);
+      pay(id, a.vault, 400n);
+      store.signConversion(`${id}-400`, "sweep", 100);
+      expect((await refund(id, a)).status).toBe(409);
+      store.finishConversion(`${id}-400`, "98", settlement);
+      const result = await (await refund(id, a)).json();
+      expect(result).toMatchObject({ to: payer, amount: "98", token: settlement, payoutToken: XLM });
+      expect(call(result.unsignedXdr)).toEqual([swap, "refund", a.key.publicKey(), a.vault, settlement, 98n, XLM, payer, BigInt(id)]);
+      // A merchant who closed the wallet can ask for the same transaction again.
+      expect(await (await refund(id, a)).json()).toEqual(result);
+      expect((await detail(id)).paymentRefunds).toMatchObject([{ unavailable: "processing" }]);
+      await settle(nativeToScVal(395n, { type: "i128" }));
+      expect(await detail(id)).toMatchObject({
+        status: "refunded", paidAmount: "100", refundedAmount: "100", paymentRefunds: [{ unavailable: "refunded" }],
+        refunds: [{ status: "succeeded", amount: "98", payoutToken: XLM, payoutAmount: "395" }],
+      });
+      expect((await refund(id, a)).status).toBe(400);
+    });
+
+    it("sends an unconverted payment back as it came and never converts it as well", async () => {
+      const a = await merchant(10);
+      const id = sale(a);
+      pay(id, a.vault, 400n);
+      const result = await (await refund(id, a)).json();
+      expect(call(result.unsignedXdr)).toEqual([a.vault, "refund", a.key.publicKey(), XLM, payer, 400n, BigInt(id)]);
+      expect(store.nextConversion()).toBeUndefined();
+      expect(() => store.signConversion(`${id}-400`, "sweep", 100)).toThrow("being refunded");
+      await settle();
+      expect(store.nextConversion()).toBeUndefined();
+      expect(await detail(id)).toMatchObject({ status: "refunded", conversions: [{ status: "skipped", reason: "Refunded" }] });
+    });
+
+    it("converts the payment after all when the refund is never signed", async () => {
+      const a = await merchant(10);
+      const id = sale(a);
+      pay(id, a.vault, 400n);
+      await refund(id, a);
+      ledgerTime(Date.now() / 1000 + 400);
+      await makeRefunds(server, store, config).processPending();
+      expect(store.nextConversion()?.eventId).toBe(`${id}-400`);
+    });
+
+    it("refunds mixed payments one at a time and counts each in dollars", async () => {
+      const a = await merchant(10);
+      const id = sale(a);
+      pay(id, a.vault, 200n);
+      pay(id, a.vault, 50n, USDC);
+      convert(`${id}-200`, "49");
+      expect((await refund(id, a)).status).toBe(400);
+      expect((await refund(id, a, { eventId: `${id}-50`, amount: "1" })).status).toBe(400);
+      expect((await refund(id, a, { eventId: "other" })).status).toBe(404);
+      expect((await refund(id, a, { eventId: `${id}-50` })).status).toBe(202);
+      await settle();
+      expect(await detail(id)).toMatchObject({ status: "paid", refundedAmount: "50" });
+      expect((await refund(id, a)).status).toBe(202);
+      await settle(nativeToScVal(199n, { type: "i128" }));
+      expect(await detail(id)).toMatchObject({ status: "refunded", refundedAmount: "100" });
+    });
+
+    it("refuses when the money is not in the vault or its proceeds are unknown", async () => {
+      const a = await merchant(10);
+      const [withdrawn, byHand] = [sale(a), sale(a)];
+      pay(withdrawn, a.vault, 400n);
+      balance = 399n;
+      const response = await refund(withdrawn, a);
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toContain("no longer holds enough");
+      pay(byHand, a.vault, 400n);
+      store.skipConversion(`${byHand}-400`, "ConvertedManually");
+      expect((await refund(byHand, a)).status).toBe(409);
+      expect(store.pendingRefunds()).toEqual([]);
+    });
   });
 });
 

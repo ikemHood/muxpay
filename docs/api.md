@@ -40,7 +40,7 @@ A merchant has `id`, `address`, `name`, `vaultStatus` (`none`, `creating`, `read
 | `GET /api/invoices/:id` | No | Invoice with payments, refunds, conversions and cross-chain transfers |
 | `GET /api/invoices/:id/x402` | No | [x402 payment](agents.md#x402) |
 | `POST /api/invoices/:id/crosschain` | No | [Report a burn on another chain](cross-chain.md#api) |
-| `POST /api/invoices/:id/refund` | Yes | Refund a token invoice |
+| `POST /api/invoices/:id/refund` | Yes | Refund the customer |
 
 `POST /api/invoices` accepts `amount`, `token`, `description` and `expiresInSec`. Only `amount` is required for a token invoice. The default expiry is 24 hours.
 
@@ -57,7 +57,15 @@ The server stores one quote per accepted token. Quotes round up, to three decima
 
 Invoice details also include `merchantName`, `vault`, `productId` for product checkouts, and `payUri`, the hosted checkout URL.
 
-A refund takes an optional `amount` and returns 202 with the pending transaction hash. By default it returns the unrefunded amount to the first payer who used the invoice token. With several payers, give an amount within the first payer's remaining contribution. The vault must hold enough of the token. The server signs refunds for the default merchant with `OPERATOR_SECRET`. For any other merchant the response includes `unsignedXdr`, which the vault's owner must sign and submit within five minutes. Dollar invoices need a manual refund: the owner withdraws from the vault and pays the customer.
+A refund takes an optional `amount` and returns 202 with the pending transaction hash. By default it returns the unrefunded amount to the first payer who used the invoice token. With several payers, give an amount within the first payer's remaining contribution. The vault must hold enough of the token. The server signs refunds for the default merchant with `OPERATOR_SECRET`. For any other merchant the response includes `unsignedXdr`, which the vault's owner must sign and submit within five minutes.
+
+Dollar invoices, which include product checkouts, are refunded one whole payment at a time, without an `amount`. With several payments, pass the `eventId` of the one to return. The invoice's `paymentRefunds` lists each payment with either `spend`, what the refund takes from the vault, or `unavailable`, the reason it cannot be refunded:
+
+- A payment that was not converted goes back as it came.
+- A converted payment goes through the [refund swap](price-guard.md#refunds-of-converted-sales). The vault's owner still signs a single transaction. The refund's `payoutToken` and `payoutAmount` show what the customer received.
+- A payment from another chain, or one converted by hand, has to be refunded from the owner's wallet.
+
+`refundedAmount` counts the dollars the payment was credited for. The refund returns 409 when the vault no longer holds enough, or when the pool price is too far from the market.
 
 ## Treasury
 
@@ -89,6 +97,7 @@ The watcher reads token transfer events and takes the invoice ID from the deposi
 | `VAULT_ID`, `API_KEY` | Vault and key of the default merchant |
 | `VAULT_WASM_HASH` | Contract code used to create merchant vaults |
 | `PRICE_GUARD_ID`, `SETTLEMENT_TOKEN` | Price guard and the token conversions produce. Set both or neither |
+| `REFUND_SWAP_ID` | Refund swap contract. Without it, converted payments cannot be refunded through the API |
 | `ACCEPTED_TOKENS`, `TOKEN_GUARD_KEYS` | Accepted token contracts and their oracle keys |
 | `OPERATOR_SECRET` | Signs conversions, and refunds for the default merchant |
 | `RELAYER_SECRET` | Creates merchant vaults and delivers cross-chain transfers. Must differ from the operator |

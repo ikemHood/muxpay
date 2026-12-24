@@ -13,6 +13,7 @@ Include what is affected, how to reproduce it and what an attacker could gain.
 - Each merchant has a vault contract owned by their Stellar wallet. Only the owner can call `withdraw` or `refund`, or change the vault's configuration.
 - MuxPay's operator key can only convert balances. A conversion must end in the settlement token and pass the price check. The token stays in the vault.
 - `refund` does not limit the recipient or the amount, so check what your wallet shows before you sign one.
+- Refunding a converted sale calls the RefundSwap contract, which takes the money from the vault and pays the customer in the same transaction. It has no admin and cannot take anything from a vault without the owner's signature.
 - The built-in default merchant is different: the server's own key owns that vault and can move its funds. It is meant for whoever runs the server.
 - The relayer key creates vaults and delivers cross-chain transfers. The facilitator key pays x402 fees. Keep all keys separate and out of version control.
 - The browser `muxpay:paid` event can be faked. Fulfil orders only after checking the API from your server.

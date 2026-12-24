@@ -28,7 +28,7 @@ describe("invoice API and persistence", () => {
   let database: DatabaseSync;
   let store: Store;
   const queue = vi.fn(async () => ({
-    txHash: "refund-hash", amount: "10", to: payer, status: "pending" as const,
+    txHash: "refund-hash", amount: "10", token: XLM, to: payer, status: "pending" as const,
   }));
   let app: ReturnType<typeof createApi>;
 
@@ -69,7 +69,7 @@ describe("invoice API and persistence", () => {
     expect(await (await app.request("/api/invoices", { headers: { Authorization: "Bearer key" } })).json()).toEqual([invoice]);
     expect(await (await app.request(`/api/invoices/${invoice.id}`)).json()).toEqual({ ...invoice, payments: [], refunds: [], conversions: [], crossChain: [], refundableAmount: "0", merchantName: "Demo merchant", vault });
     expect((await post(`/api/invoices/${invoice.id}/refund`, { amount: "10" })).status).toBe(202);
-    expect(queue).toHaveBeenCalledWith(invoice.id, "10");
+    expect(queue).toHaveBeenCalledWith(invoice.id, "10", undefined);
   });
 
   it("persists USD quotes, credits mixed payments once, and excludes transfers after expiry", async () => {

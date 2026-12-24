@@ -97,6 +97,7 @@ Open [http://localhost:5173](http://localhost:5173) and sign in with a Stellar t
 | --- | --- |
 | [`contracts/vault`](contracts/vault) | Merchant vault: holds deposits, refunds, converts, withdraws |
 | [`contracts/price-guard`](contracts/price-guard) | Median price across Reflector, RedStone and Chainlink |
+| [`contracts/refund-swap`](contracts/refund-swap) | Refunds a converted sale in the token the customer paid with |
 | [`contracts/agent-wallet`](contracts/agent-wallet) | Agent spending wallet with budgets and a merchant allowlist |
 | [`apps/server`](apps/server) | API, payment watcher, conversions, cross-chain delivery, webhooks, x402 |
 | [`apps/web`](apps/web) | Landing page, checkout and merchant dashboard |
@@ -124,7 +125,7 @@ MuxPay is a testnet project. Before you rely on it, know this:
 - The dollar token that XLM converts into is **mUSDC**, a testnet stand-in with no redemption backing. It exists because the Circle USDC pool on testnet is mispriced. USDC payments stay as USDC.
 - A conversion waits while the pool price is unfair. Until it goes through, you hold XLM and carry its price risk. You also carry it between the quote and the swap, and a swap may fill up to the slippage limit (1% by default) below the oracle price.
 - Cross-chain payment has been tested from Arc only, and only through a script. It has not yet been tested with a browser wallet.
-- Refunds for dollar invoices are manual: the vault owner withdraws and sends the money back. Product checkouts create dollar invoices.
+- A refund of a converted sale swaps the sale's dollars back at today's price, so the customer may get slightly more or less XLM than they paid. The vault must still hold the money. Payments from other chains have to be refunded by hand.
 - MuxPay's operator key can convert your balance at a checked price. Only the wallet that owns a vault can withdraw or refund from it. You still rely on the server to match and report payments. See [Security](SECURITY.md).
 - Wallet payment from checkout was tested with one browser wallet, Varial 5.55.0 (formerly Freighter). Other wallets can copy the address or scan the QR code.
 

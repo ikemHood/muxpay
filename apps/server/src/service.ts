@@ -29,15 +29,15 @@ export function createService(config: Config, database: Database) {
   const relayerLock = makeLock();
   const crossChain = config.relayer && makeCrossChain(server, store, config.relayer, relayerLock);
   const createVaults = config.vaultDeploy && makeVaultWorker(server, store, config, config.relayer!, relayerLock);
-  const app = createApi(store, config, async (id, amount) => {
-    if (store.invoiceMerchant(id)?.id !== DEFAULT_MERCHANT) return refunds.queue(id, amount);
+  const app = createApi(store, config, async (id, amount, eventId) => {
+    if (store.invoiceMerchant(id)?.id !== DEFAULT_MERCHANT) return refunds.queue(id, amount, eventId);
     if (operatorBusy) throw new RefundError("An operator transaction is in progress", 409);
     operatorBusy = true;
     try {
       // New conversions stay blocked while the current one finishes.
       for (let i = 0; i < 60 && treasury?.isSubmitting(); i++) await pause(500);
       if (treasury?.isSubmitting()) throw new RefundError("An operator transaction is in progress", 409);
-      return await refunds.queue(id, amount);
+      return await refunds.queue(id, amount, eventId);
     } finally {
       operatorBusy = false;
     }

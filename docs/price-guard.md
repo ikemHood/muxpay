@@ -24,11 +24,17 @@ XLM uses all three feeds and requires at least two. USDC uses Reflector and RedS
 
 The vault derives its minimum Soroswap output from the guard quote minus the owner's slippage allowance, which defaults to 1%. It rejects quotes below the minimum, and quotes more than 1% above fair value at the default setting. The owner or operator can execute only a route that ends at the configured settlement token. Soroban authorizes the router's nested input-token transfer to the first pair, and the vault receives the output.
 
+## Refunds of converted sales
+
+A customer who paid XLM may not be able to receive mUSDC, so [RefundSwap](../contracts/refund-swap) sends XLM back. In one transaction, signed by the vault's owner, it checks the pool against the vault's price guard, takes what the sale was converted to from the vault, swaps it and pays the customer. If any step fails, nothing moves. The contract has no admin and keeps no balance. It works with every existing vault, because it calls the vault's own `refund`.
+
+The merchant spends exactly what the sale brought in. The customer gets what that buys now, so the price change since the sale and the pool's fee on both swaps are theirs.
+
 ## Why mUSDC
 
 The existing Circle USDC pool on testnet quotes several times the oracle value. MuxPay therefore converts to **mUSDC**, a classic asset issued by the deployment account and wrapped as a Stellar Asset Contract. It uses the USDC oracle key as a testnet price reference and has no redemption backing. Setup seeded the XLM/mUSDC pool with 4,000 XLM and 476.5908396 mUSDC at the guard price. The vault receives mUSDC without a classic trustline.
 
-Nobody arbitrages this pool, so it drifts from the reference price and conversions may be blocked until `npm run demo:pool` reprices it. That command also deepens the pool to 40,000 XLM, enough for a $14 sale to convert. A large conversion can also exceed the allowed deviation through its own price impact. Setup preserves the live reserves on rerun. The treasury keeps no per-invoice reserve for refunds.
+Nobody arbitrages this pool, so it drifts from the reference price and conversions may be blocked until `npm run demo:pool` reprices it. That command also deepens the pool to 40,000 XLM, enough for a $14 sale to convert. A large conversion can also exceed the allowed deviation through its own price impact. Setup preserves the live reserves on rerun. The treasury keeps no per-invoice reserve for refunds, so a refund needs the money to still be in the vault.
 
 ## Verified swap decisions
 

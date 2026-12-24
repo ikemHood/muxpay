@@ -26,7 +26,7 @@ function validId(id: string) {
 export function createApi(
   store: Store,
   config: Config,
-  queueRefund: (id: string, requested?: string) => Promise<Refund>,
+  queueRefund: (id: string, requested?: string, eventId?: string) => Promise<Refund>,
   treasury?: ReturnType<typeof makeTreasury>,
   x402?: ReturnType<typeof makeX402>,
   crossChain?: Pick<ReturnType<typeof makeCrossChain>, "register">,
@@ -140,6 +140,7 @@ export function createApi(
       ...serialize(c, row), payments, refunds: store.refunds(id),
       conversions: store.conversions(id), crossChain: store.crossChain(id),
       refundableAmount: store.refundBalance(row, payments).remaining.toString(),
+      ...(store.usdInvoice(id) && { paymentRefunds: store.paymentRefunds(id, Boolean(config.refundSwap)) }),
       merchantName: merchant.name, vault: merchant.vault, ...(row.productId && { productId: row.productId }),
     } satisfies InvoiceDetail);
   });
@@ -168,8 +169,9 @@ export function createApi(
     if (!body || (body.amount !== undefined && !isTokenAmount(body.amount))) {
       return c.json({ error: "Amount must be a positive i128 string" }, 400);
     }
+    if (body.eventId !== undefined && typeof body.eventId !== "string") return c.json({ error: "eventId must be a string" }, 400);
     try {
-      return c.json(await queueRefund(id, body.amount as string | undefined), 202);
+      return c.json(await queueRefund(id, body.amount as string | undefined, body.eventId as string | undefined), 202);
     } catch (error) {
       if (error instanceof RefundError) return c.json({ error: error.message }, error.status);
       console.error("Could not prepare refund", error);

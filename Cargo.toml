@@ -1,5 +1,5 @@
 [workspace]
-members = ["contracts/vault", "contracts/price-guard", "contracts/agent-wallet"]
+members = ["contracts/vault", "contracts/price-guard", "contracts/agent-wallet", "contracts/refund-swap"]
 resolver = "2"
 
 [profile.release]
