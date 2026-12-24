@@ -161,6 +161,20 @@ describe("sign-in", () => {
     for (let i = 0; i < 275; i++) await attempt(`client ${i}`);
     expect((await attempt("one more")).status).toBe(429);
   });
+
+  it("uses the public address behind a proxy that replaces Host", async () => {
+    app = createApi(store, { ...config, trustProxy: true, publicUrl: "https://pay.example", clientIpHeader: "x-client" }, vi.fn());
+    const address = Keypair.random().publicKey();
+    const { message } = await (await app.request(`/api/auth/challenge?address=${address}`)).json();
+    expect(message).toContain("Sign in to MuxPay at pay.example\n");
+    const verify = (origin: string) => app.request("/api/auth/verify", {
+      method: "POST", body: "{}", headers: { Origin: origin, Host: "internal.example" },
+    });
+    expect((await verify("https://pay.example")).status).toBe(400);
+    expect((await verify("https://internal.example")).status).toBe(403);
+    const attempt = (client: string) => app.request("/api/auth/challenge?address=x", { headers: { "x-client": client, "x-forwarded-for": "proxy" } });
+    for (let i = 0; i < 25; i++) expect((await attempt(`${i}`)).status).toBe(400);
+  });
 });
 
 describe("tenants", () => {

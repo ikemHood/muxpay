@@ -6,6 +6,8 @@
 
 <p align="center">Accept crypto on your website and get paid in dollars. One line of code.</p>
 
+<p align="center"><a href="https://muxpay.vercel.app"><b>Try it live on testnet</b></a></p>
+
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/network-Stellar%20testnet-black" alt="Network: Stellar testnet">
@@ -72,6 +74,8 @@ sequenceDiagram
 
 ## How to run
 
+The quickest way is the live site, [muxpay.vercel.app](https://muxpay.vercel.app). Sign in with a Stellar wallet set to testnet, such as Varial. To run your own copy, follow the steps below.
+
 You need Node 22.12 or newer, Rust with the `wasm32v1-none` target, and Stellar CLI 30.0.1 or newer. If `stellar` on your `PATH` is older, set `STELLAR_CLI` to the newer binary.
 
 ```sh
@@ -109,6 +113,7 @@ Open [http://localhost:5173](http://localhost:5173) and sign in with a Stellar t
 - [Cross-chain payments](docs/cross-chain.md)
 - [Agents, x402 and MCP](docs/agents.md)
 - [Testnet contracts and transaction evidence](docs/deployments.md)
+- [Host it on Vercel and Cloudflare](docs/hosting.md)
 - [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md)
 
 ## Status and limits

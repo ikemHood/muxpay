@@ -30,7 +30,8 @@ export function rateLimit(config: Config, perClient: number, total: number): Mid
       resetsAt = Date.now() + 60_000;
     }
     // Only the entry added by the trusted proxy, the last one, cannot be forged by the client.
-    const forwarded = config.trustProxy ? c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
+    const forwarded = config.trustProxy
+      ? c.req.header(config.clientIpHeader ?? "x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
     const client = forwarded || (c.env as { incoming?: IncomingMessage } | undefined)?.incoming?.socket.remoteAddress || "local";
     const used = counts.get(client) ?? 0;
     if (used >= perClient || count >= total) return c.json({ error: "Too many requests. Try again in a minute" }, 429);
@@ -40,11 +41,16 @@ export function rateLimit(config: Config, perClient: number, total: number): Mid
   };
 }
 
-/** The Origin header must name the host this request was sent to, so proxies must pass Host through. */
-function sameOrigin(c: Context) {
+/** The origin visitors see. Without PUBLIC_URL, proxies must pass Host through. */
+export function publicOrigin(c: Context, config: Config) {
+  return config.publicUrl ?? new URL(c.req.url).origin;
+}
+
+/** The Origin header must name the host this request was sent to. */
+function sameOrigin(c: Context, config: Config) {
   const origin = c.req.header("Origin");
   return Boolean(origin && URL.canParse(origin) &&
-    new URL(origin).host === (c.req.header("Host") ?? new URL(c.req.url).host));
+    new URL(origin).host === (config.publicUrl ? new URL(config.publicUrl).host : c.req.header("Host") ?? new URL(c.req.url).host));
 }
 
 /** Accepts an API key or a session cookie. Cookie writes must also come from our own pages. */
@@ -61,7 +67,7 @@ export function requireMerchant(store: Store, config: Config): MiddlewareHandler
       const session = getCookie(c, COOKIE);
       merchant = session ? store.sessionMerchant(hashed(session)) : undefined;
       if (!merchant) return c.json({ error: "Sign in to continue" }, 401);
-      if (c.req.method !== "GET" && c.req.method !== "HEAD" && !sameOrigin(c)) {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD" && !sameOrigin(c, config)) {
         return c.json({ error: "Cross-origin request refused" }, 403);
       }
     }
@@ -86,7 +92,7 @@ export function accountRoutes(app: Hono<AppEnv>, store: Store, config: Config) {
   const limit = rateLimit(config, 20, 300);
   // A sign-in from another site would put the visitor into someone else's account.
   const ownPagesOnly: MiddlewareHandler = async (c, next) => {
-    if (c.req.header("Origin") !== undefined && !sameOrigin(c)) {
+    if (c.req.header("Origin") !== undefined && !sameOrigin(c, config)) {
       return c.json({ error: "Cross-origin request refused" }, 403);
     }
     await next();
@@ -105,7 +111,7 @@ export function accountRoutes(app: Hono<AppEnv>, store: Store, config: Config) {
     const address = c.req.query("address") ?? "";
     if (!StrKey.isValidEd25519PublicKey(address)) return c.json({ error: "Supply a Stellar account address" }, 400);
     const nonce = randomBytes(24).toString("hex");
-    const { host } = new URL(c.req.url);
+    const { host } = new URL(publicOrigin(c, config));
     const message = `Sign in to MuxPay at ${host}\nAccount: ${address}\nNonce: ${nonce}`;
     store.createChallenge(nonce, address, message, Date.now() + CHALLENGE_MS);
     return c.json({ nonce, message } satisfies AuthChallenge);

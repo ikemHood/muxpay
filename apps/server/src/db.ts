@@ -1,11 +1,24 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { lockedValuation } from "@muxpay/sdk/quotes";
 import type { TransferEvent } from "@muxpay/sdk";
 import { CCTP_FORWARDER } from "@muxpay/sdk/cctp";
 import type {
   Conversion, CrossChainTransfer, Invoice, InvoiceStatus, LockedQuote, Merchant, Payment, Product, Refund, WebhookEvent,
 } from "@muxpay/sdk/types";
+
+type Row = Record<string, SQLOutputValue>;
+/** The part of node:sqlite's DatabaseSync that the server uses. */
+export interface Database {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    run(...values: SQLInputValue[]): { changes: number | bigint };
+    get(...values: SQLInputValue[]): Row | undefined;
+    all(...values: SQLInputValue[]): Row[];
+  };
+  /** Replaces BEGIN and COMMIT on hosts that do not allow them. */
+  transactionSync?<T>(write: () => T): T;
+}
 
 /** The built-in merchant, configured by VAULT_ID and API_KEY. */
 export const DEFAULT_MERCHANT = "default";
@@ -95,11 +108,9 @@ const selectProducts = `SELECT id, merchant_id AS merchantId, name, description,
   archived, created_at AS createdAt FROM products`;
 
 export class Store {
-  constructor(readonly db: DatabaseSync, vault: string, private readonly webhooks = false,
+  constructor(readonly db: Database, vault: string, private readonly webhooks = false,
     private readonly autoConvert: string[] = []) {
     db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS invoices (
         id INTEGER PRIMARY KEY, amount TEXT NOT NULL, token TEXT NOT NULL,
         description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
@@ -189,6 +200,7 @@ export class Store {
   }
 
   transaction<T>(write: () => T): T {
+    if (this.db.transactionSync) return this.db.transactionSync(write);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = write();

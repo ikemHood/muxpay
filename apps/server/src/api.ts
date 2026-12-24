@@ -5,7 +5,7 @@ import { lockedValuation } from "@muxpay/sdk/quotes";
 import { invoiceAddress } from "@muxpay/sdk";
 import { isTokenAmount, XLM } from "@muxpay/sdk/stellar";
 import type { Health, Invoice, InvoiceDetail, Product, PublicProduct, Refund } from "@muxpay/sdk/types";
-import { accountRoutes, rateLimit, readBody, requireMerchant } from "./auth";
+import { accountRoutes, publicOrigin, rateLimit, readBody, requireMerchant } from "./auth";
 import type { AppEnv } from "./auth";
 import type { makeX402 } from "./x402";
 import type { Config } from "./config";
@@ -40,7 +40,7 @@ export function createApi(
       ...invoice,
       metadata: JSON.parse(row.metadata),
       address: invoiceAddress(store.merchant(merchantId)!.vault!, BigInt(row.id)),
-      payUri: new URL(`/pay/${row.id}`, c.req.url).href,
+      payUri: new URL(`/pay/${row.id}`, publicOrigin(c, config)).href,
       ...(usd && {
         currency: "USD",
         amountUsd: row.amount,

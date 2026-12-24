@@ -8,6 +8,7 @@ import { XLM, scAddress, scSymbol } from "@muxpay/sdk/stellar";
 import { lockedValuation } from "@muxpay/sdk/quotes";
 import { STELLAR_NETWORK } from "@muxpay/sdk/x402";
 import type { Context } from "hono";
+import { publicOrigin } from "./auth";
 import type { Config } from "./config";
 import type { Store } from "./db";
 
@@ -132,7 +133,7 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
           scheme: "exact", network: STELLAR_NETWORK, asset: token, amount, payTo,
           maxTimeoutSeconds: 30, extra: { areFeesSponsored: true },
         })));
-      const required: PaymentRequired = { x402Version: 2, resource: { url: c.req.url }, accepts };
+      const required: PaymentRequired = { x402Version: 2, resource: { url: new URL(c.req.path, publicOrigin(c, config)).href }, accepts };
       const challenge = (reason?: string) => {
         c.header("PAYMENT-REQUIRED", encodePaymentRequiredHeader({ ...required, error: reason }));
         return c.json({ error: reason ?? "Payment required" }, 402);

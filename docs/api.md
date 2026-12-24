@@ -97,6 +97,9 @@ The watcher reads token transfer events and takes the invoice ID from the deposi
 | `WEBHOOK_URL`, `WEBHOOK_SECRET` | Event delivery |
 | `HOST`, `PORT`, `DB_PATH`, `RPC_URL`, `START_LEDGER` | Server settings. The server binds to loopback by default |
 | `TRUST_PROXY` | Set to `true` only behind a proxy you control, so rate limits read `X-Forwarded-For` |
+| `CLIENT_IP_HEADER` | Header to read instead of `X-Forwarded-For` when `TRUST_PROXY` is on |
+| `PUBLIC_URL` | The address visitors use. Set it when a proxy in front replaces the `Host` header |
+| `DEMO_POOL_UPKEEP` | Set to `true` to trade the testnet demo pool back to the oracle price every five minutes |
 
 To serve the production build:
 

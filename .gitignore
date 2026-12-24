@@ -7,3 +7,7 @@ node_modules/
 dist/
 .env.*.tmp
 .cargo-home/
+.dev.vars
+.wrangler/
+.vercel
+.env.local

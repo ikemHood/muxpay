@@ -4,6 +4,27 @@
 
 Everything here is on Stellar testnet. The vault below is the default merchant's. Each merchant who signs up gets their own. These transactions were recorded with the deployment listed here; later contract changes need a new deployment.
 
+## Live site
+
+[muxpay.vercel.app](https://muxpay.vercel.app) has its own contracts:
+
+| Contract | ID |
+| --- | --- |
+| Default vault | `CAHP24OWYGLTYPG2EWSABZOGCEMGJK4DYPW4PJJRTTNEJA7WI56Z6MT6` |
+| PriceGuard | `CCZLP7URTGV6L6SB6Y7ELI7ZFCXD2S4I3ENTQEPG6636Y7CQFBHV2O2Q` |
+| mUSDC SAC | `CBFXA5XOLFRJHMXRLL6PXMGBE4S3PSGGYCYTJ4OO7VM645SAX26M6S2A` |
+| XLM/mUSDC pair | `CD27SSOPJKZCPGP7NOWAHIT3GSRHK2UGYUNHMEHJZYQIFYMS4H4BBXZD` |
+
+A script ran a new merchant through the live site, on vault `CAVPUL56V6MJDRMUF4JY2BXMYLXHJL77EENEYL5RD5F35LWUPC2JZR3G`:
+
+| Step | Stellar Expert |
+| --- | --- |
+| Customer pays in XLM | [e29dd148…12486404](https://stellar.expert/explorer/testnet/tx/e29dd148fa84674c148fabcdf75f107994adf186d887e727fff74cf112486404) |
+| Automatic conversion to mUSDC | [95e218dc…543b9060](https://stellar.expert/explorer/testnet/tx/95e218dce38d8559248700e636d67255be7f4986c05756795f39fb62543b9060) |
+| Merchant withdraws mUSDC | [61632561…24102eb3](https://stellar.expert/explorer/testnet/tx/616325619c74c68d8ac2b1d5c2c8457df5c02e1792f50b3ba524894524102eb3) |
+
+The rest of this page covers the development deployment.
+
 ## Contracts
 
 | Contract | ID |
