@@ -23,14 +23,14 @@ export function createService(config: Config, database: Database) {
   const refunds = makeRefunds(server, store, config);
   let operatorBusy = false;
   // Only the built-in vault's refunds are signed with the operator account, which conversions also use.
-  const treasury = makeTreasury(server, config, () => operatorBusy || Boolean(store.pendingRefund(config.vault)));
+  const treasury = makeTreasury(server, config, () => operatorBusy || Boolean(store.refunds.pendingFor(config.vault)));
   const x402 = config.facilitator && makeX402(server, store, config, config.facilitator.secret, config.facilitator.maxFeeStroops);
   // Cross-chain delivery and vault creation both spend from the relayer account.
   const relayerLock = makeLock();
   const crossChain = config.relayer && makeCrossChain(server, store, config.relayer, relayerLock);
   const createVaults = config.vaultDeploy && makeVaultWorker(server, store, config, config.relayer!, relayerLock);
   const app = createApi(store, config, async (id, amount, eventId) => {
-    if (store.invoiceMerchant(id)?.id !== DEFAULT_MERCHANT) return refunds.queue(id, amount, eventId);
+    if (store.merchants.ofInvoice(id)?.id !== DEFAULT_MERCHANT) return refunds.queue(id, amount, eventId);
     if (operatorBusy) throw new RefundError("An operator transaction is in progress", 409);
     operatorBusy = true;
     try {
@@ -56,7 +56,7 @@ export function createService(config: Config, database: Database) {
   const { treasury: swap, operator, demoPair } = config;
   if (treasury && swap && operator && demoPair) {
     job("Demo pool upkeep", 300_000, async () => {
-      if (operatorBusy || treasury.isSubmitting() || store.pendingRefund(config.vault)) return;
+      if (operatorBusy || treasury.isSubmitting() || store.refunds.pendingFor(config.vault)) return;
       operatorBusy = true;
       try {
         await repriceDemoPool(server, operator, { pair: demoPair, settlement: swap.settlement, guard: swap.guard });

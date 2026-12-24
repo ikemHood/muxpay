@@ -16,7 +16,7 @@ export function makeWatcher(server: rpc.Server, store: Store, config: Config) {
     for (let i = 0; i < config.acceptedTokens.length; i += 5) {
       filters.push({ type: "contract", contractIds: config.acceptedTokens.slice(i, i + 5), topics });
     }
-    const saved = store.cursor(batch);
+    const saved = store.cursors.get(batch);
     let token = saved?.token ?? undefined;
     let startLedger: number | undefined;
     if (!token) {
@@ -47,10 +47,10 @@ export function makeWatcher(server: rpc.Server, store: Store, config: Config) {
       store.transaction(() => {
         for (const { event, payment } of payments) {
           if (payment && vaults.includes(payment.to) && config.acceptedTokens.includes(payment.token)) {
-            store.recordPayment(payment, event.id, event.ledgerClosedAt);
+            store.payments.record(payment, event.id, event.ledgerClosedAt);
           }
         }
-        if (next.token) store.saveCursor(next, batch, vaults.length);
+        if (next.token) store.cursors.save(next, batch, vaults.length);
       });
       if (response.events.length < limit || !next.token || next.token === token) break;
       token = next.token;
@@ -58,16 +58,16 @@ export function makeWatcher(server: rpc.Server, store: Store, config: Config) {
   }
 
   return async () => {
-    store.expire();
+    store.invoices.expire();
     let failure: unknown;
     // One batch failing must not stop payments to the others.
-    for (const { batch, vaults } of store.watchBatches()) await poll(batch, vaults).catch((error) => { failure = error; });
+    for (const { batch, vaults } of store.cursors.batches()) await poll(batch, vaults).catch((error) => { failure = error; });
     if (failure) throw failure;
   };
 }
 
 export async function deliverWebhooks(store: Store, webhook: NonNullable<Config["webhook"]>) {
-  for (const delivery of store.deliveries()) {
+  for (const delivery of store.webhooks.due()) {
     try {
       const response = await fetch(webhook.url, {
         method: "POST", body: delivery.body,
@@ -80,9 +80,9 @@ export async function deliverWebhooks(store: Store, webhook: NonNullable<Config[
       });
       await response.body?.cancel();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      store.finishDelivery(delivery);
+      store.webhooks.finish(delivery);
     } catch (error) {
-      store.finishDelivery(delivery, String(error));
+      store.webhooks.finish(delivery, String(error));
     }
   }
 }

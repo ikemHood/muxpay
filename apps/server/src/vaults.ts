@@ -39,8 +39,8 @@ export function makeVaultWorker(
     const vault = contractAddress(relayer.publicKey(), salt);
     const owner = await ownerOf(vault);
     if (owner !== undefined) {
-      if (owner !== job.address) return store.failVault(job.id);
-      return store.vaultReady(job.id, vault, job.sinceLedger ?? (await server.getLatestLedger()).sequence);
+      if (owner !== job.address) return store.vaults.fail(job.id);
+      return store.vaults.ready(job.id, vault, job.sinceLedger ?? (await server.getLatestLedger()).sequence);
     }
     if (job.deployTx) {
       const sent = await server.getTransaction(job.deployTx);
@@ -48,8 +48,8 @@ export function makeVaultWorker(
       if (sent.status === rpc.Api.GetTransactionStatus.SUCCESS ||
           (sent.status === rpc.Api.GetTransactionStatus.NOT_FOUND && sent.latestLedgerCloseTime <= job.deployExpires!)) return;
     }
-    if (job.attempts >= MAX_ATTEMPTS) return store.failVault(job.id);
-    store.countVaultAttempt(job.id);
+    if (job.attempts >= MAX_ATTEMPTS) return store.vaults.fail(job.id);
+    store.vaults.countAttempt(job.id);
     const { sequence } = await server.getLatestLedger();
     await lock(async () => {
       const transaction = await prepare(server, relayer.publicKey(), Operation.createCustomContract({
@@ -60,15 +60,15 @@ export function makeVaultWorker(
         }),
       }));
       transaction.sign(relayer);
-      store.recordDeploy(job.id, Buffer.from(transaction.hash()).toString("hex"),
+      store.vaults.recordDeploy(job.id, Buffer.from(transaction.hash()).toString("hex"),
         Number(transaction.timeBounds?.maxTime), sequence);
       await submit(server, transaction);
-      store.vaultReady(job.id, vault, job.sinceLedger ?? sequence);
+      store.vaults.ready(job.id, vault, job.sinceLedger ?? sequence);
     });
   }
 
   return async function processPending() {
-    const job = store.nextVault();
+    const job = store.vaults.next();
     if (job) await create(job);
   };
 }

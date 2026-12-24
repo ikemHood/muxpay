@@ -9,7 +9,7 @@ import { XLM, scAddress, scAmount, simulate } from "@muxpay/sdk/stellar";
 import type { WebhookEvent } from "@muxpay/sdk/types";
 import { invoiceAddress } from "@muxpay/sdk";
 import { STELLAR_NETWORK } from "@muxpay/sdk/x402";
-import { simulateWalletTransfer, walletRejection } from "../apps/mcp/src/server";
+import { simulateWalletTransfer, walletRejection } from "../apps/mcp/src/wallet";
 import { waitFor } from "./e2e";
 import { root } from "./env";
 import { fund, signedOperation, testnet } from "./testnet";

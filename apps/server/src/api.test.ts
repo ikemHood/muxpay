@@ -89,49 +89,49 @@ describe("invoice API and persistence", () => {
     const payment = { txHash: "hash", ledger: 10, from: payer, to: vault, toMuxedId: BigInt(invoice.id), asset: "native" };
     const closed = new Date().toISOString();
     store.transaction(() => {
-      store.recordPayment({ ...payment, token: XLM, amount: 200n }, "one", closed);
-      store.recordPayment({ ...payment, token: XLM, amount: 200n }, "one", closed);
-      store.recordPayment({ ...payment, token: USDC, amount: 25n }, "late", new Date(invoice.expiresAt).toISOString());
+      store.payments.record({ ...payment, token: XLM, amount: 200n }, "one", closed);
+      store.payments.record({ ...payment, token: XLM, amount: 200n }, "one", closed);
+      store.payments.record({ ...payment, token: USDC, amount: 25n }, "late", new Date(invoice.expiresAt).toISOString());
     });
     const path = `/api/invoices/${invoice.id}`;
     expect(await (await app.request(path)).json()).toMatchObject({
       status: "partial", paidAmount: "50", quotes,
       dueQuotes: [{ ...quotes[0], amount: "200" }, { ...quotes[1], amount: "25" }],
     });
-    store.transaction(() => store.recordPayment({ ...payment, token: USDC, amount: 25n }, "two", closed));
+    store.transaction(() => store.payments.record({ ...payment, token: USDC, amount: 25n }, "two", closed));
     expect(await (await app.request(path)).json()).toMatchObject({ status: "paid", paidAmount: "100", quotes, dueQuotes: [] });
     expect(lockQuotes).toHaveBeenCalledExactlyOnceWith("100");
   });
 
   it("prevents refunding a second payer's contribution to the original payer", async () => {
     const refundConfig = { ...config, operator: Keypair.random() };
-    const { id } = store.create("100", XLM, "", 3600);
+    const { id } = store.invoices.create("100", XLM, "", 3600);
     const closed = new Date().toISOString();
     const payment = { txHash: "hash", ledger: 10, from: payer, to: vault, toMuxedId: BigInt(id), asset: "native", token: XLM };
-    store.recordPayment({ ...payment, amount: 1n }, "first", closed);
-    store.recordPayment({ ...payment, amount: 99n, from: Keypair.random().publicKey() }, "second", closed);
+    store.payments.record({ ...payment, amount: 1n }, "first", closed);
+    store.payments.record({ ...payment, amount: 99n, from: Keypair.random().publicKey() }, "second", closed);
     const { queue } = makeRefunds(new rpc.Server(TESTNET_RPC), store, refundConfig);
     await expect(queue(id)).rejects.toThrow("Refund amount exceeds what the original payer contributed");
-    expect(store.refundBalance(store.invoice(id)!)).toEqual({ originalPayer: payer, remaining: 1n });
+    expect(store.refunds.balance(store.invoices.get(id)!)).toEqual({ originalPayer: payer, remaining: 1n });
   });
 
   it("deduplicates events, records wrong tokens, and persists payment webhooks with the cursor", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { id } = store.create("100", XLM, "", 3600);
+    const { id } = store.invoices.create("100", XLM, "", 3600);
     const payment = { txHash: "hash", ledger: 10, from: payer, to: vault, toMuxedId: BigInt(id), asset: "native" };
     const closed = new Date().toISOString();
     store.transaction(() => {
-      store.recordPayment({ ...payment, amount: 100n, token: USDC }, "wrong-token", closed);
-      store.recordPayment({ ...payment, amount: 25n, token: XLM }, "part", closed);
-      store.recordPayment({ ...payment, amount: 25n, token: XLM }, "part", closed);
-      store.recordPayment({ ...payment, amount: 75n, token: XLM }, "rest", closed);
-      store.recordPayment({ ...payment, amount: 1n, token: XLM }, "extra", closed);
-      store.saveCursor({ ledger: 10, token: "cursor" });
+      store.payments.record({ ...payment, amount: 100n, token: USDC }, "wrong-token", closed);
+      store.payments.record({ ...payment, amount: 25n, token: XLM }, "part", closed);
+      store.payments.record({ ...payment, amount: 25n, token: XLM }, "part", closed);
+      store.payments.record({ ...payment, amount: 75n, token: XLM }, "rest", closed);
+      store.payments.record({ ...payment, amount: 1n, token: XLM }, "extra", closed);
+      store.cursors.save({ ledger: 10, token: "cursor" });
     });
-    expect(store.invoice(id)).toMatchObject({ status: "overpaid", paidAmount: "101" });
-    expect(store.payments(id)).toHaveLength(4);
-    expect(store.cursor()).toEqual({ ledger: 10, token: "cursor" });
-    expect(store.deliveries().map(({ body }) => JSON.parse(body).type))
+    expect(store.invoices.get(id)).toMatchObject({ status: "overpaid", paidAmount: "101" });
+    expect(store.payments.list(id)).toHaveLength(4);
+    expect(store.cursors.get()).toEqual({ ledger: 10, token: "cursor" });
+    expect(store.webhooks.due().map(({ body }) => JSON.parse(body).type))
       .toEqual(["invoice.partially_paid", "invoice.paid", "invoice.overpaid"]);
   });
 });

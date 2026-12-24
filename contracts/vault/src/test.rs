@@ -2,7 +2,7 @@ use super::*;
 use soroban_sdk::{
     symbol_short,
     testutils::{Address as _, MockAuth, MockAuthInvoke, MuxedAddress as _},
-    vec, IntoVal, Symbol, Vec,
+    token, vec, IntoVal,
 };
 
 // Placeholder operator and conversion settings. Sweep tests replace them.

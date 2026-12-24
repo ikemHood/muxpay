@@ -1,7 +1,8 @@
 use super::*;
 use soroban_sdk::{
+    symbol_short,
     testutils::{Address as _, MockAuth, MockAuthInvoke},
-    Symbol,
+    token, vec, IntoVal, Symbol, Vec,
 };
 
 #[contract]

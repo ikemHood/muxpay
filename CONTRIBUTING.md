@@ -22,6 +22,15 @@ The first setup takes about five minutes, mostly compiling contracts. It install
 - To pay an invoice without a browser wallet, run `npx tsx scripts/pay.ts <invoiceId-or-W-address> <amount>`, for example `12.50`. For another token, set `PAYER_SECRET` to a funded testnet account and pass the token contract ID as the third argument. A bare invoice ID resolves against the default vault.
 - To run the end-to-end check against a server that is already running, set `WEBHOOK_URL=http://127.0.0.1:8788/webhooks` and a shared `WEBHOOK_SECRET` for both, then run `npx tsx scripts/e2e.ts`. Set `BASE_URL` if the API is elsewhere.
 
+## Where code goes
+
+Each file covers one concern, and the entry points only connect them:
+
+- **Contracts.** `lib.rs` is the public interface: short methods that call the functions behind them. `types.rs` holds storage keys, errors, events and data types, and `clients.rs` the other contracts it calls. The logic is in files named after what they do, such as `payouts.rs` and `sweep.rs` in the vault.
+- **Server.** `api.ts` connects the routes in `routes/`. Queries live in `db/`, one file per subject, and are reached through `Store`, for example `store.refunds.pending()`. Table changes go in `db/schema.ts`.
+- **Web.** `checkout/` and `dashboard/` have a file per screen or part of one.
+- **MCP.** `merchant.ts` and `payer.ts` hold the tools for each role.
+
 ## Before you open a pull request
 
 ```sh

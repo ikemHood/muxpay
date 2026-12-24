@@ -32,13 +32,13 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
 
   /** A token invoice is returned to its first payer, in full or in part. */
   function tokenRefund(id: string, requested?: string): Planned {
-    const invoice = store.invoice(id)!;
+    const invoice = store.invoices.get(id)!;
     const remaining = BigInt(invoice.paidAmount) - BigInt(invoice.refundedAmount);
     const amount = requested === undefined ? remaining : BigInt(requested);
     if (amount <= 0n || amount > remaining || amount > MAX_I128) {
       throw new RefundError("Refund amount must fit i128 and be within the unrefunded amount", 400);
     }
-    const { originalPayer: to, remaining: payerBalance } = store.refundBalance(invoice);
+    const { originalPayer: to, remaining: payerBalance } = store.refunds.balance(invoice);
     if (!to) throw new RefundError("No matching payer for this invoice", 400);
     if (amount > payerBalance) {
       throw new RefundError("Refund amount exceeds what the original payer contributed", 400);
@@ -49,7 +49,7 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
   /** A dollar invoice is returned one whole payment at a time, in the token that payment was made with. */
   function paymentRefund(id: string, requested?: string, eventId?: string): Planned {
     if (requested !== undefined) throw new RefundError("Dollar invoices are refunded one whole payment at a time, without an amount", 400);
-    const payments = store.paymentRefunds(id, Boolean(config.refundSwap));
+    const payments = store.refunds.options(id, Boolean(config.refundSwap));
     const open = payments.filter(({ unavailable }) => unavailable !== "refunded");
     if (!open.length) throw new RefundError("There is nothing left to refund on this invoice", 400);
     if (eventId === undefined && open.length > 1) throw new RefundError("Choose which payment to refund with eventId", 400);
@@ -61,13 +61,13 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
 
   /** The server signs for the built-in vault. Any other vault's owner gets a transaction to sign and submit. */
   async function queue(id: string, requested?: string, eventId?: string): Promise<Refund> {
-    const merchant = store.invoiceMerchant(id);
-    if (!store.invoice(id) || !merchant) throw new RefundError("Invoice not found", 404);
+    const merchant = store.merchants.ofInvoice(id);
+    if (!store.invoices.get(id) || !merchant) throw new RefundError("Invoice not found", 404);
     const operator = merchant.id === DEFAULT_MERCHANT ? config.operator : undefined;
     if (merchant.id === DEFAULT_MERCHANT && !operator) throw new RefundError("Refunds are disabled", 503);
-    const usd = Boolean(store.usdInvoice(id));
+    const usd = Boolean(store.invoices.usd(id));
     if (!usd && eventId !== undefined) throw new RefundError("Only dollar invoices take an eventId", 400);
-    const pending = store.pendingRefund(merchant.vault);
+    const pending = store.refunds.pendingFor(merchant.vault);
     if (pending?.invoiceId === id && (usd ? requested === undefined && (eventId === undefined || eventId === pending.eventId)
       : requested === undefined || requested === pending.amount)) return response(pending);
     if (pending) throw new RefundError("A refund is already processing", 409);
@@ -108,7 +108,7 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
       // Another payment, refund or conversion may have arrived while the network was preparing this one.
       let current: Planned | undefined;
       try { current = plan(); } catch { /* No longer refundable. */ }
-      if (JSON.stringify(current) !== JSON.stringify(planned) || !store.queueRefund(refund)) {
+      if (JSON.stringify(current) !== JSON.stringify(planned) || !store.refunds.queue(refund)) {
         throw new RefundError("Invoice changed while preparing refund", 409);
       }
     });
@@ -119,7 +119,7 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
     const result = await server.getTransaction(refund.txHash);
     if (result.status !== rpc.Api.GetTransactionStatus.NOT_FOUND) {
       const success = result.status === rpc.Api.GetTransactionStatus.SUCCESS;
-      store.finishRefund(refund, success, success && refund.payoutToken ? String(scValToNative(result.returnValue!)) : null);
+      store.refunds.finish(refund, success, success && refund.payoutToken ? String(scValToNative(result.returnValue!)) : null);
       return;
     }
     if (result.oldestLedgerCloseTime > refund.expiresAt) {
@@ -128,7 +128,7 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
       console.warn(`Refund ${refund.txHash} is outside RPC history. Check it before refunding again.`);
     }
     if (result.latestLedgerCloseTime > refund.expiresAt) {
-      store.finishRefund(refund, false);
+      store.refunds.finish(refund, false);
       return;
     }
     if (!refund.envelope) return;
@@ -141,7 +141,7 @@ export function makeRefunds(server: rpc.Server, store: Store, config: Config) {
 
   async function processPending() {
     let failure: unknown;
-    for (const refund of store.pendingRefunds()) await reconcile(refund).catch((error) => { failure = error; });
+    for (const refund of store.refunds.pending()) await reconcile(refund).catch((error) => { failure = error; });
     if (failure) throw failure;
   }
 

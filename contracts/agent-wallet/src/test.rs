@@ -2,8 +2,9 @@ use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use soroban_sdk::{
     auth::ContractContext,
+    symbol_short,
     testutils::{Address as _, Ledger},
-    vec, IntoVal,
+    vec, IntoVal, TryFromVal,
 };
 
 struct Fixture {

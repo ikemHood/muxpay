@@ -1,56 +1,22 @@
 #![no_std]
 //! Holds pooled token balances for muxed invoice addresses.
 //! Converts treasury balances through a configured router and price guard.
+//!
+//! The work happens in:
+//! - `config`: owner, operator and conversion settings
+//! - `payouts`: withdrawals and refunds
+//! - `sweep`: price checks and conversions
 
-use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env,
-    MuxedAddress, Symbol, Vec,
-};
+use soroban_sdk::{contract, contractimpl, Address, Env, MuxedAddress, Symbol, Vec};
 
-#[contracttype]
-enum Key {
-    Owner,
-    Operator,
-    PriceGuard,
-    Router,
-    Settlement,
-    TokenKey(Address),
-    Slippage,
-}
-
-#[contracterror]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u32)]
-pub enum Error {
-    InvalidAmount = 1,
-    Unauthorized = 2,
-    MissingOwner = 3,
-    MissingConfig = 4,
-    InvalidPath = 5,
-    InvalidSlippage = 6,
-    PriceGuardRejected = 7,
-    RouterRejected = 8,
-    PoolPriceDeviates = 9,
-}
-
-#[contractevent]
-pub struct Withdraw {
-    pub token: Address,
-    pub to: Address,
-    pub amount: i128,
-}
-
-#[contractevent]
-pub struct Refund {
-    #[topic]
-    pub invoice_id: u64,
-    pub token: Address,
-    pub to: Address,
-    pub amount: i128,
-}
-
+mod clients;
+mod config;
+mod payouts;
 mod sweep;
-pub use sweep::{SweepPreview, Swept};
+mod types;
+
+use types::Key;
+pub use types::{Error, Refund, SweepPreview, Swept, Withdraw};
 
 #[contract]
 pub struct Vault;
@@ -70,45 +36,54 @@ impl Vault {
         settlement_key: Symbol,
         token_keys: Vec<(Address, Symbol)>,
     ) {
-        let storage = env.storage().instance();
-        storage.set(&Key::Owner, &owner);
-        storage.set(&Key::Operator, &operator);
-        storage.set(&Key::PriceGuard, &price_guard);
-        storage.set(&Key::Router, &router);
-        for (token, key) in token_keys {
-            storage.set(&Key::TokenKey(token), &key);
-        }
-        storage.set(&Key::TokenKey(settlement.clone()), &settlement_key);
-        storage.set(&Key::Settlement, &settlement);
+        config::init(
+            &env,
+            config::Settings {
+                owner,
+                operator,
+                price_guard,
+                router,
+                settlement,
+                settlement_key,
+                token_keys,
+            },
+        );
     }
 
     pub fn owner(env: Env) -> Result<Address, Error> {
-        env.storage()
-            .instance()
-            .get(&Key::Owner)
-            .ok_or(Error::MissingOwner)
-    }
-
-    pub fn set_operator(env: Env, operator: Address) -> Result<(), Error> {
-        Self::owner(env.clone())?.require_auth();
-        env.storage().instance().set(&Key::Operator, &operator);
-        Ok(())
+        config::owner(&env)
     }
 
     pub fn operator(env: Env) -> Option<Address> {
-        env.storage().instance().get(&Key::Operator)
+        config::operator(&env)
+    }
+
+    pub fn set_operator(env: Env, operator: Address) -> Result<(), Error> {
+        config::set(&env, &Key::Operator, &operator)
+    }
+
+    pub fn set_price_guard(env: Env, guard: Address) -> Result<(), Error> {
+        config::set(&env, &Key::PriceGuard, &guard)
+    }
+
+    pub fn set_router(env: Env, router: Address) -> Result<(), Error> {
+        config::set(&env, &Key::Router, &router)
+    }
+
+    pub fn set_settlement(env: Env, token: Address, asset_key: Symbol) -> Result<(), Error> {
+        config::set_settlement(&env, token, asset_key)
+    }
+
+    pub fn set_token_key(env: Env, token: Address, asset_key: Symbol) -> Result<(), Error> {
+        config::set(&env, &Key::TokenKey(token), &asset_key)
+    }
+
+    pub fn set_max_slippage_bps(env: Env, bps: u32) -> Result<(), Error> {
+        config::set_max_slippage_bps(&env, bps)
     }
 
     pub fn withdraw(env: Env, token: Address, to: MuxedAddress, amount: i128) -> Result<(), Error> {
-        Self::owner(env.clone())?.require_auth();
-        transfer(&env, &token, &to, amount)?;
-        Withdraw {
-            token,
-            to: to.address(),
-            amount,
-        }
-        .publish(&env);
-        Ok(())
+        payouts::withdraw(&env, token, to, amount)
     }
 
     pub fn refund(
@@ -119,29 +94,27 @@ impl Vault {
         amount: i128,
         invoice_id: u64,
     ) -> Result<(), Error> {
-        // Owner only: a refund can send any amount to any address.
-        if caller != Self::owner(env.clone())? {
-            return Err(Error::Unauthorized);
-        }
-        caller.require_auth();
-        transfer(&env, &token, &to, amount)?;
-        Refund {
-            invoice_id,
-            token,
-            to: to.address(),
-            amount,
-        }
-        .publish(&env);
-        Ok(())
+        payouts::refund(&env, caller, token, to, amount, invoice_id)
     }
-}
 
-fn transfer(env: &Env, token: &Address, to: &MuxedAddress, amount: i128) -> Result<(), Error> {
-    if amount <= 0 {
-        return Err(Error::InvalidAmount);
+    pub fn guard_check(
+        env: Env,
+        token_in: Address,
+        amount_in: i128,
+        path: Vec<Address>,
+    ) -> Result<SweepPreview, Error> {
+        sweep::guard_check(&env, token_in, amount_in, path)
     }
-    token::TokenClient::new(env, token).transfer(&env.current_contract_address(), to, &amount);
-    Ok(())
+
+    pub fn sweep(
+        env: Env,
+        caller: Address,
+        token_in: Address,
+        amount_in: i128,
+        path: Vec<Address>,
+    ) -> Result<i128, Error> {
+        sweep::sweep(&env, caller, token_in, amount_in, path)
+    }
 }
 
 #[cfg(test)]

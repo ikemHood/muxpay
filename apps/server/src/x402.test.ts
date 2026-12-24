@@ -50,10 +50,10 @@ describe("invoice x402", () => {
 
   it("offers the remaining amount with C before W and records an event only once", async () => {
     const { store, api } = setup();
-    const { id } = store.create("20", XLM, "", 60);
+    const { id } = store.invoices.create("20", XLM, "", 60);
     const payment = { token: XLM, from, to: vault, ledger: 1, txHash: "hash", amount: 10n, asset: "native", toMuxedId: BigInt(id) };
-    store.recordPayment(payment, "event-1", new Date().toISOString());
-    store.recordPayment(payment, "event-1", new Date().toISOString());
+    store.payments.record(payment, "event-1", new Date().toISOString());
+    store.payments.record(payment, "event-1", new Date().toISOString());
     const path = `/api/invoices/${id}/x402`;
     const response = await api.request(path);
     expect(response.status).toBe(402);
@@ -61,19 +61,19 @@ describe("invoice x402", () => {
     expect(accepts.map(({ payTo, amount }) => [payTo, amount])).toEqual([
       [vault, "10"], [invoiceAddress(vault, BigInt(id)), "10"],
     ]);
-    expect(store.payments(id)).toHaveLength(1);
-    store.recordPayment({ ...payment, txHash: "second" }, "event-2", new Date().toISOString());
+    expect(store.payments.list(id)).toHaveLength(1);
+    store.payments.record({ ...payment, txHash: "second" }, "event-2", new Date().toISOString());
     expect((await api.request(path)).status).toBe(200);
     store.db.prepare("UPDATE invoices SET status = 'refunded' WHERE id = ?").run(id);
     expect((await api.request(path)).status).toBe(409);
-    const expired = store.create("20", XLM, "", -1).id;
+    const expired = store.invoices.create("20", XLM, "", -1).id;
     expect((await api.request(`/api/invoices/${expired}/x402`)).status).toBe(410);
     expect((await api.request("/api/invoices/0/x402")).status).toBe(404);
   });
 
   it("reconciles a persisted C payment from the RPC event after an ambiguous submission", async () => {
     const { store, api, stellar, settlement } = setup();
-    const { id } = store.create("10", XLM, "", 60);
+    const { id } = store.invoices.create("10", XLM, "", 60);
     const txHash = "c".repeat(64);
     store.db.prepare("INSERT INTO x402_settlements VALUES (?, ?, ?, ?, ?, ?, ?)").run(
       id, txHash, XLM, "10", from, vault, Math.floor(Date.now() / 1000) + 30,
@@ -104,14 +104,14 @@ describe("invoice x402", () => {
     await settlement.processPending();
     const decoded = decodeTransferEvent(rpcEvent)!;
     expect(decoded.toMuxedId).toBeUndefined();
-    store.recordPayment(decoded, rpcEvent.id, now);
-    expect(store.payments(id)).toMatchObject([{ txHash, eventId: rpcEvent.id }]);
+    store.payments.record(decoded, rpcEvent.id, now);
+    expect(store.payments.list(id)).toMatchObject([{ txHash, eventId: rpcEvent.id }]);
     expect((await api.request(path)).status).toBe(200);
   });
 
   it("does not start a second settlement for concurrent payers", async () => {
     const { store, api } = setup();
-    const { id } = store.create("10", XLM, "", 60);
+    const { id } = store.invoices.create("10", XLM, "", 60);
     const path = `/api/invoices/${id}/x402`;
     const challenge = await api.request(path);
     const required = decodePaymentRequiredHeader(challenge.headers.get("payment-required")!);

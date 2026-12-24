@@ -67,12 +67,12 @@ async function signIn(key = Keypair.random()) {
 async function merchant(byte: number, name = `Shop ${byte}`) {
   const account = await signIn();
   expect((await post("/api/me", { name }, account.cookie)).status).toBe(200);
-  store.vaultReady(account.id, contract(byte), 100);
+  store.vaults.ready(account.id, contract(byte), 100);
   return { ...account, vault: contract(byte) };
 }
 
 function pay(id: string, to: string, amount = 100n, token = XLM, key = `${id}-${amount}`) {
-  store.recordPayment({ txHash: key, ledger: 200, from: payer, to, toMuxedId: BigInt(id), amount, token, asset: "native" },
+  store.payments.record({ txHash: key, ledger: 200, from: payer, to, toMuxedId: BigInt(id), amount, token, asset: "native" },
     key, new Date().toISOString());
 }
 
@@ -197,8 +197,8 @@ describe("tenants", () => {
       expect((await post(`/api/invoices/${invoice.id}/refund`, {}, headers)).status).toBe(404);
       expect((await post(`/api/products/${product.id}/archive`, undefined, headers)).status).toBe(404);
     }
-    expect(store.pendingRefunds()).toEqual([]);
-    expect(store.product(product.id)!.archived).toBe(false);
+    expect(store.refunds.pending()).toEqual([]);
+    expect(store.products.get(product.id)!.archived).toBe(false);
 
     await app.request("/api/balances", { headers: b.cookie });
     expect(treasury.balances).toHaveBeenLastCalledWith(b.vault);
@@ -210,11 +210,11 @@ describe("tenants", () => {
     // B's manual sweep of its whole balance must not cancel A's queued conversion.
     const usd = await (await post("/api/invoices", { currency: "USD", amountUsd: "100" }, a.cookie)).json();
     pay(usd.id, a.vault, 400n);
-    store.skipConversionsBefore(b.id, XLM, Date.now() + 1000);
-    expect(store.conversions(usd.id)).toMatchObject([{ status: "pending" }]);
-    expect(store.nextConversion()).toMatchObject({ vault: a.vault });
+    store.conversions.skipBefore(b.id, XLM, Date.now() + 1000);
+    expect(store.conversions.list(usd.id)).toMatchObject([{ status: "pending" }]);
+    expect(store.conversions.next()).toMatchObject({ vault: a.vault });
     await post("/api/sweep", { token: XLM }, b.cookie);
-    expect(store.conversions(usd.id)).toMatchObject([{ status: "pending" }]);
+    expect(store.conversions.list(usd.id)).toMatchObject([{ status: "pending" }]);
 
     for (const [method, path] of [["GET", "/api/me"], ["POST", "/api/me"], ["POST", "/api/me/api-key"],
       ["GET", "/api/invoices"], ["POST", "/api/invoices"], ["POST", `/api/invoices/${invoice.id}/refund`],
@@ -245,7 +245,7 @@ describe("tenants", () => {
     const [a, b] = [await merchant(10), await merchant(11)];
     const invoice = await (await post("/api/invoices", { amount: "100" }, a.cookie)).json();
     for (const wrong of [b.vault, vault]) pay(invoice.id, wrong, 100n, XLM, wrong);
-    expect(store.invoice(invoice.id)).toMatchObject({ status: "pending", paidAmount: "0" });
+    expect(store.invoices.get(invoice.id)).toMatchObject({ status: "pending", paidAmount: "0" });
     pay(invoice.id, a.vault);
     expect(await (await app.request(`/api/invoices/${invoice.id}`)).json())
       .toMatchObject({ status: "paid", merchantName: "Shop 10", vault: a.vault });
@@ -255,10 +255,10 @@ describe("tenants", () => {
     const a = await merchant(10);
     const invoice = await (await post("/api/invoices", { amount: "100" }, a.cookie)).json();
     pay(invoice.id, a.vault);
-    expect(store.deliveries()).toEqual([]);
-    const own = store.create("100", XLM, "", 3600).id;
+    expect(store.webhooks.due()).toEqual([]);
+    const own = store.invoices.create("100", XLM, "", 3600).id;
     pay(own, vault);
-    expect(store.deliveries().map(({ body }) => JSON.parse(body).invoiceId)).toEqual([own]);
+    expect(store.webhooks.due().map(({ body }) => JSON.parse(body).invoiceId)).toEqual([own]);
   });
 
   it("refuses invoices until the vault is ready", async () => {
@@ -314,7 +314,7 @@ describe("refunds", () => {
     expect(transaction.source).toBe(a.key.publicKey());
     expect(Buffer.from(transaction.hash()).toString("hex")).toBe(refund.txHash);
     expect(Number(transaction.timeBounds!.maxTime) - Date.now() / 1000).toBeGreaterThan(290);
-    expect(store.pendingRefund(a.vault)!.envelope).toBeNull();
+    expect(store.refunds.pendingFor(a.vault)!.envelope).toBeNull();
     // Asking again returns the same transaction. The public invoice does not include it.
     expect(await (await post(`/api/invoices/${first}/refund`, {}, a.cookie)).json()).toEqual(refund);
     expect((await (await app.request(`/api/invoices/${first}`)).json()).refunds[0]).not.toHaveProperty("unsignedXdr");
@@ -325,10 +325,10 @@ describe("refunds", () => {
     const expires = Number(transaction.timeBounds!.maxTime);
     ledgerTime(expires);
     await processPending();
-    expect(store.refunds(first)[0].status).toBe("pending");
+    expect(store.refunds.list(first)[0].status).toBe("pending");
     ledgerTime(expires + 1);
     await processPending();
-    expect(store.refunds(first)[0].status).toBe("failed");
+    expect(store.refunds.list(first)[0].status).toBe("failed");
     expect(send).not.toHaveBeenCalled();
     expect((await post(`/api/invoices/${second}/refund`, {}, a.cookie)).status).toBe(202);
   });
@@ -337,19 +337,19 @@ describe("refunds", () => {
     prepare();
     const [a, b] = [await merchant(10), await merchant(11)];
     const [first, second] = [await paidInvoice(a), await paidInvoice(b)];
-    const own = store.create("100", XLM, "", 3600).id;
+    const own = store.invoices.create("100", XLM, "", 3600).id;
     pay(own, vault);
     expect((await post(`/api/invoices/${first}/refund`, {}, a.cookie)).status).toBe(202);
     expect((await post(`/api/invoices/${second}/refund`, {}, b.cookie)).status).toBe(202);
     const serverSigned = await (await post(`/api/invoices/${own}/refund`, {}, { Authorization: "Bearer key" })).json();
     expect(serverSigned).not.toHaveProperty("unsignedXdr");
-    expect(new Transaction(store.pendingRefund(vault)!.envelope!, Networks.TESTNET).source).toBe(operator.publicKey());
-    expect(store.pendingRefunds()).toHaveLength(3);
+    expect(new Transaction(store.refunds.pendingFor(vault)!.envelope!, Networks.TESTNET).source).toBe(operator.publicKey());
+    expect(store.refunds.pending()).toHaveLength(3);
 
     vi.spyOn(server, "getTransaction").mockResolvedValue({ status: "SUCCESS" } as never);
     await makeRefunds(server, store, config).processPending();
-    for (const id of [first, second, own]) expect(store.invoice(id)!.status).toBe("refunded");
-    expect(store.pendingRefunds()).toEqual([]);
+    for (const id of [first, second, own]) expect(store.invoices.get(id)!.status).toBe("refunded");
+    expect(store.refunds.pending()).toEqual([]);
   });
 
   describe("of dollar sales", () => {
@@ -366,13 +366,13 @@ describe("refunds", () => {
       const swapConfig = { ...config, refundSwap: swap };
       app = createApi(store, swapConfig, makeRefunds(server, store, swapConfig).queue, treasury);
     });
-    const sale = (account: { id: string }) => store.create("100", XLM, "", 3600, mixed, account.id).id;
+    const sale = (account: { id: string }) => store.invoices.create("100", XLM, "", 3600, mixed, account.id).id;
     const refund = (id: string, account: { cookie: Record<string, string> }, body = {}) =>
       post(`/api/invoices/${id}/refund`, body, account.cookie);
     const detail = async (id: string) => await (await app.request(`/api/invoices/${id}`)).json();
     function convert(id: string, amountOut: string) {
-      store.signConversion(id, "sweep", 100);
-      store.finishConversion(id, amountOut, settlement);
+      store.conversions.sign(id, "sweep", 100);
+      store.conversions.finish(id, amountOut, settlement);
     }
     /** The contract, function and arguments the owner is asked to sign. */
     function call(unsignedXdr: string) {
@@ -391,9 +391,9 @@ describe("refunds", () => {
       const a = await merchant(10);
       const id = sale(a);
       pay(id, a.vault, 400n);
-      store.signConversion(`${id}-400`, "sweep", 100);
+      store.conversions.sign(`${id}-400`, "sweep", 100);
       expect((await refund(id, a)).status).toBe(409);
-      store.finishConversion(`${id}-400`, "98", settlement);
+      store.conversions.finish(`${id}-400`, "98", settlement);
       const result = await (await refund(id, a)).json();
       expect(result).toMatchObject({ to: payer, amount: "98", token: settlement, payoutToken: XLM });
       expect(call(result.unsignedXdr)).toEqual([swap, "refund", a.key.publicKey(), a.vault, settlement, 98n, XLM, payer, BigInt(id)]);
@@ -414,10 +414,10 @@ describe("refunds", () => {
       pay(id, a.vault, 400n);
       const result = await (await refund(id, a)).json();
       expect(call(result.unsignedXdr)).toEqual([a.vault, "refund", a.key.publicKey(), XLM, payer, 400n, BigInt(id)]);
-      expect(store.nextConversion()).toBeUndefined();
-      expect(() => store.signConversion(`${id}-400`, "sweep", 100)).toThrow("being refunded");
+      expect(store.conversions.next()).toBeUndefined();
+      expect(() => store.conversions.sign(`${id}-400`, "sweep", 100)).toThrow("being refunded");
       await settle();
-      expect(store.nextConversion()).toBeUndefined();
+      expect(store.conversions.next()).toBeUndefined();
       expect(await detail(id)).toMatchObject({ status: "refunded", conversions: [{ status: "skipped", reason: "Refunded" }] });
     });
 
@@ -432,7 +432,7 @@ describe("refunds", () => {
         status: "expired", paidAmount: "0", latePayment: "received", payments: [{ amount: "400", late: true }],
       });
       expect(await listed()).toMatchObject({ latePayment: "received" });
-      expect(store.nextConversion()).toBeUndefined();
+      expect(store.conversions.next()).toBeUndefined();
       const result = await (await refund(id, a)).json();
       expect(call(result.unsignedXdr)).toEqual([a.vault, "refund", a.key.publicKey(), XLM, payer, 400n, BigInt(id)]);
       await settle();
@@ -446,7 +446,7 @@ describe("refunds", () => {
       await refund(id, a);
       ledgerTime(Date.now() / 1000 + 400);
       await makeRefunds(server, store, config).processPending();
-      expect(store.nextConversion()?.eventId).toBe(`${id}-400`);
+      expect(store.conversions.next()?.eventId).toBe(`${id}-400`);
     });
 
     it("refunds mixed payments one at a time and counts each in dollars", async () => {
@@ -475,9 +475,9 @@ describe("refunds", () => {
       expect(response.status).toBe(409);
       expect((await response.json()).error).toContain("no longer holds enough");
       pay(byHand, a.vault, 400n);
-      store.skipConversion(`${byHand}-400`, "ConvertedManually");
+      store.conversions.skip(`${byHand}-400`, "ConvertedManually");
       expect((await refund(byHand, a)).status).toBe(409);
-      expect(store.pendingRefunds()).toEqual([]);
+      expect(store.refunds.pending()).toEqual([]);
     });
   });
 });
@@ -502,7 +502,7 @@ describe("vault creation", () => {
   it("deploys once, and picks up where it stopped after a restart", async () => {
     const account = await signIn();
     expect(await (await post("/api/me", { name: "Acme" }, account.cookie)).json()).toMatchObject({ vaultStatus: "creating" });
-    const { salt } = store.nextVault()!;
+    const { salt } = store.vaults.next()!;
     const send = network();
     const simulate = simulation();
     vi.spyOn(server, "pollTransaction").mockRejectedValue(new Error("lost connection"));
@@ -511,7 +511,7 @@ describe("vault creation", () => {
     expect(send).toHaveBeenCalledTimes(1);
 
     // Still within its time bounds: wait rather than send a second deployment.
-    const { deployExpires } = store.nextVault()!;
+    const { deployExpires } = store.vaults.next()!;
     const status = vi.spyOn(server, "getTransaction")
       .mockResolvedValue({ status: "NOT_FOUND", latestLedgerCloseTime: deployExpires } as never);
     await work();
@@ -521,8 +521,8 @@ describe("vault creation", () => {
     simulation(account.key.publicKey());
     await work();
     const address = contractAddress(relayer.publicKey(), Buffer.from(salt, "hex"));
-    expect(store.merchant(account.id)).toMatchObject({ vaultStatus: "ready", vault: address });
-    expect(store.cursor(0)).toEqual({ ledger: 500, token: null });
+    expect(store.merchants.get(account.id)).toMatchObject({ vaultStatus: "ready", vault: address });
+    expect(store.cursors.get(0)).toEqual({ ledger: 500, token: null });
     expect(send).toHaveBeenCalledTimes(1);
     status.mockRestore();
   });
@@ -530,7 +530,7 @@ describe("vault creation", () => {
   it("gives up after repeated failures and keeps the same salt on retry", async () => {
     const account = await signIn();
     await post("/api/me", { name: "Acme" }, account.cookie);
-    const { salt } = store.nextVault()!;
+    const { salt } = store.vaults.next()!;
     network();
     simulation();
     vi.spyOn(server, "pollTransaction").mockResolvedValue({ status: "FAILED" } as never);
@@ -538,10 +538,10 @@ describe("vault creation", () => {
     const work = makeVaultWorker(server, store, config, relayer, makeLock());
     for (let i = 0; i < 5; i++) await expect(work()).rejects.toThrow("FAILED");
     await work();
-    expect(store.merchant(account.id)!.vaultStatus).toBe("failed");
-    expect(store.nextVault()).toBeUndefined();
+    expect(store.merchants.get(account.id)!.vaultStatus).toBe("failed");
+    expect(store.vaults.next()).toBeUndefined();
     await post("/api/me", { name: "Acme" }, account.cookie);
-    expect(store.nextVault()).toMatchObject({ salt, attempts: 0 });
+    expect(store.vaults.next()).toMatchObject({ salt, attempts: 0 });
   });
 
   it("limits new vaults per hour and reports when creation is not configured", async () => {
@@ -551,7 +551,7 @@ describe("vault creation", () => {
     for (let i = 0; i < 5; i++) expect((await from("1.1.1.1", (await signIn()).cookie)).status).toBe(200);
     const account = await signIn();
     expect((await from("1.1.1.1", account.cookie, "Late")).status).toBe(429);
-    expect(store.merchant(account.id)).toMatchObject({ vaultStatus: "none", name: "" });
+    expect(store.merchants.get(account.id)).toMatchObject({ vaultStatus: "none", name: "" });
     // One visitor cannot use up everyone else's turn, but there is a limit for all of them together.
     expect((await from("2.2.2.2", account.cookie)).status).toBe(200);
     database.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 94)
@@ -593,13 +593,13 @@ describe("event watcher", () => {
     const getEvents = events(cursorAt(900n));
     const watch = makeWatcher(server, store, config);
     await watch();
-    expect(store.cursor(0)).toEqual({ ledger: 1000, token: cursorAt(900n) });
+    expect(store.cursors.get(0)).toEqual({ ledger: 1000, token: cursorAt(900n) });
 
     for (let i = 0; i < 5; i++) await merchant(20 + i);
-    expect(store.watchBatches().map(({ vaults }) => vaults.length)).toEqual([5, 1]);
+    expect(store.cursors.batches().map(({ vaults }) => vaults.length)).toEqual([5, 1]);
     // These vaults joined at ledger 100, before the batch's position.
-    expect(store.cursor(0)).toEqual({ ledger: 100, token: null });
-    expect(store.cursor(1)).toEqual({ ledger: 100, token: null });
+    expect(store.cursors.get(0)).toEqual({ ledger: 100, token: null });
+    expect(store.cursors.get(1)).toEqual({ ledger: 100, token: null });
     getEvents.mockClear();
     await watch();
     expect(getEvents.mock.calls.map(([request]) => (request as { startLedger: number }).startLedger)).toEqual([100, 100]);
@@ -607,21 +607,21 @@ describe("event watcher", () => {
   });
 
   it("keeps a batch that is behind the new vault where it is", async () => {
-    store.saveCursor({ ledger: 1000, token: cursorAt(50n) });
+    store.cursors.save({ ledger: 1000, token: cursorAt(50n) });
     await merchant(20);
-    expect(store.cursor(0)).toEqual({ ledger: 1000, token: cursorAt(50n) });
+    expect(store.cursors.get(0)).toEqual({ ledger: 1000, token: cursorAt(50n) });
   });
 
   it("does not move the cursor past a vault that joined during the request", async () => {
-    store.saveCursor({ ledger: 90, token: cursorAt(90n) });
+    store.cursors.save({ ledger: 90, token: cursorAt(90n) });
     const account = await signIn();
     await post("/api/me", { name: "Acme" }, account.cookie);
     vi.spyOn(server, "getEvents").mockImplementation(async () => {
-      store.vaultReady(account.id, contract(20), 100);
+      store.vaults.ready(account.id, contract(20), 100);
       return { events: [], latestLedger: 1000, cursor: cursorAt(1000n) } as never;
     });
     await makeWatcher(server, store, config)();
-    expect(store.cursor(0)).toEqual({ ledger: 90, token: cursorAt(90n) });
+    expect(store.cursors.get(0)).toEqual({ ledger: 90, token: cursorAt(90n) });
   });
 });
 
@@ -641,9 +641,9 @@ it("upgrades a single-merchant database without losing its cursor or data", () =
   `);
   for (let start = 0; start < 2; start++) new Store(old, vault);
   const upgraded = new Store(old, vault);
-  expect(upgraded.cursor()).toEqual({ ledger: 77, token: "saved" });
-  expect(upgraded.invoices("default")).toHaveLength(1);
-  expect(upgraded.pendingRefund(vault)).toMatchObject({ txHash: "r", envelope: "xdr" });
+  expect(upgraded.cursors.get()).toEqual({ ledger: 77, token: "saved" });
+  expect(upgraded.invoices.list("default")).toHaveLength(1);
+  expect(upgraded.refunds.pendingFor(vault)).toMatchObject({ txHash: "r", envelope: "xdr" });
   expect(() => new Store(old, USDC)).toThrow("different vault");
   old.close();
 });

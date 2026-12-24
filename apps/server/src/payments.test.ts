@@ -57,36 +57,36 @@ describe("cross-chain payments", () => {
   it("treats the CCTP rounding remainder as paid, but not a real overpayment", () => {
     const locked = [{ token: USDC, label: "Circle USDC", decimals: 7, amount: "5001121" }];
     const pay = (amount: bigint) => {
-      const { id } = store.create("5000000", XLM, "", 3600, locked);
-      store.recordPayment({ ...event, amount, toMuxedId: BigInt(id) }, id, new Date().toISOString());
-      return store.invoice(id)!;
+      const { id } = store.invoices.create("5000000", XLM, "", 3600, locked);
+      store.payments.record({ ...event, amount, toMuxedId: BigInt(id) }, id, new Date().toISOString());
+      return store.invoices.get(id)!;
     };
     expect(pay(5_001_130n)).toMatchObject({ status: "paid", paidAmount: "5000000" });
     expect(pay(5_002_000n).status).toBe("overpaid");
   });
 
   it("never refunds to Circle's forwarder", () => {
-    const { id } = store.create("100", USDC, "", 3600);
-    store.recordPayment({ ...event, amount: 100n, toMuxedId: BigInt(id) }, "one", new Date().toISOString());
-    expect(store.invoice(id)!.status).toBe("paid");
-    expect(store.refundBalance(store.invoice(id)!)).toEqual({ originalPayer: undefined, remaining: 0n });
-    const usd = store.create("100", XLM, "", 3600, quotes).id;
-    store.recordPayment({ ...event, amount: 50n, toMuxedId: BigInt(usd) }, "two", new Date().toISOString());
-    expect(store.paymentRefunds(usd, true)).toMatchObject([{ eventId: "two", unavailable: "cross_chain" }]);
+    const { id } = store.invoices.create("100", USDC, "", 3600);
+    store.payments.record({ ...event, amount: 100n, toMuxedId: BigInt(id) }, "one", new Date().toISOString());
+    expect(store.invoices.get(id)!.status).toBe("paid");
+    expect(store.refunds.balance(store.invoices.get(id)!)).toEqual({ originalPayer: undefined, remaining: 0n });
+    const usd = store.invoices.create("100", XLM, "", 3600, quotes).id;
+    store.payments.record({ ...event, amount: 50n, toMuxedId: BigInt(usd) }, "two", new Date().toISOString());
+    expect(store.refunds.options(usd, true)).toMatchObject([{ eventId: "two", unavailable: "cross_chain" }]);
   });
 
   it("only gives a slot to a real burn, so made-up hashes cannot block customers", async () => {
     const relay = makeCrossChain(server, store, Keypair.random());
-    const { id } = store.create("100", USDC, "", 3600);
+    const { id } = store.invoices.create("100", USDC, "", 3600);
     const hash = (byte: string) => `0x${byte.repeat(32)}`;
     vi.stubGlobal("fetch", arc(null));
     await expect(relay.register(id, ARC_DOMAIN, hash("01"))).rejects.toMatchObject({ status: 404 });
-    expect(store.crossChain(id)).toEqual([]);
+    expect(store.transfers.list(id)).toEqual([]);
     for (const [byte, receipt] of [["02", { ...burned, status: "0x0" }], ["03", { status: "0x1", logs: [] }]] as const) {
       vi.stubGlobal("fetch", arc(receipt));
       expect(await relay.register(id, ARC_DOMAIN, hash(byte))).toMatchObject({ status: "failed" });
     }
-    expect(store.openTransfers()).toBe(0);
+    expect(store.transfers.countOpen()).toBe(0);
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("Arc is down"); }));
     expect(await relay.register(id, ARC_DOMAIN, hash("04"))).toMatchObject({ status: "attesting" });
   });
@@ -96,8 +96,8 @@ describe("cross-chain payments", () => {
     const relay = makeCrossChain(server, store, Keypair.random());
     const app = createApi(store, config, vi.fn(), undefined, undefined, relay);
     const post = (path: string, body: object) => app.request(path, { method: "POST", body: JSON.stringify(body) });
-    const first = store.create("100", USDC, "", 3600).id;
-    const second = store.create("100", USDC, "", 3600).id;
+    const first = store.invoices.create("100", USDC, "", 3600).id;
+    const second = store.invoices.create("100", USDC, "", 3600).id;
     const body = { sourceDomain: ARC_DOMAIN, burnTxHash: `0x${"ab".repeat(32)}` };
     for (const path of ["/api/invoices", `/api/invoices/${first}/refund`, "/api/sweep"]) {
       expect((await post(path, { amount: "1" })).status).toBe(401);
@@ -111,8 +111,8 @@ describe("cross-chain payments", () => {
       expect(response.status).toBe(202);
       expect(await response.json()).toEqual({ ...body, status: "attesting" });
     }
-    expect(store.openTransfers()).toBe(2);
-    expect(store.crossChain(first)).toHaveLength(1);
+    expect(store.transfers.countOpen()).toBe(2);
+    expect(store.transfers.list(first)).toHaveLength(1);
     expect((await createApi(store, config, vi.fn()).request(`/api/invoices/${first}/crosschain`, { method: "POST", body: "{}" })).status).toBe(503);
   });
 
@@ -120,79 +120,79 @@ describe("cross-chain payments", () => {
     const operation = transaction.operations[0];
     if (operation.type !== "invokeHostFunction" || operation.func.type !== "hostFunctionTypeInvokeContract") throw new Error("Bad fixture");
     const message = bytesToHex(new Uint8Array(scValToNative(operation.func.invokeContract.args[0])));
-    const { id } = store.create("100", USDC, "", 3600);
+    const { id } = store.invoices.create("100", USDC, "", 3600);
     const relay = makeCrossChain(server, store, Keypair.random());
     vi.stubGlobal("fetch", arc(burned));
     await relay.register(id, ARC_DOMAIN, `0x${"ab".repeat(32)}`);
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ messages: [{ status: "complete", message, attestation: "0x00" }] })));
     await relay.processPending();
-    expect(store.crossChain(id)).toMatchObject([{ status: "failed", error: "This transfer does not pay this invoice" }]);
+    expect(store.transfers.list(id)).toMatchObject([{ status: "failed", error: "This transfer does not pay this invoice" }]);
   });
 });
 
 describe("automatic conversion", () => {
   const pay = (id: string, token: string, amount: bigint, key = "event") => store.transaction(() =>
-    store.recordPayment({ ...event, from: payer, token, amount, toMuxedId: BigInt(id), txHash: key }, key, new Date().toISOString()));
+    store.payments.record({ ...event, from: payer, token, amount, toMuxedId: BigInt(id), txHash: key }, key, new Date().toISOString()));
 
   it("queues volatile payments on USD invoices only, once each", () => {
-    const usd = store.create("100", XLM, "", 3600, quotes).id;
-    const token = store.create("100", XLM, "", 3600).id;
+    const usd = store.invoices.create("100", XLM, "", 3600, quotes).id;
+    const token = store.invoices.create("100", XLM, "", 3600).id;
     pay(usd, XLM, 200n);
     pay(usd, XLM, 200n);
     pay(usd, USDC, 25n, "stable");
     pay(token, XLM, 100n, "token");
-    expect(store.conversions(usd)).toEqual([{ paymentTxHash: "event", token: XLM, amount: "200", status: "pending" }]);
-    expect(store.conversions(token)).toEqual([]);
+    expect(store.conversions.list(usd)).toEqual([{ paymentTxHash: "event", token: XLM, amount: "200", status: "pending" }]);
+    expect(store.conversions.list(token)).toEqual([]);
   });
 
   it("waits for a fair price, then converts", async () => {
     vi.useFakeTimers();
-    const { id } = store.create("100", XLM, "", 3600, quotes);
+    const { id } = store.invoices.create("100", XLM, "", 3600, quotes);
     pay(id, XLM, 400n);
     const sweep = vi.fn().mockResolvedValueOnce({ reason: "PoolPriceDeviates" });
     const work = makeConversions(server, store, { sweep, balance: vi.fn(async () => 400n) }, settlement);
     await work();
     await work();
     expect(sweep).toHaveBeenCalledTimes(1);
-    expect(store.conversions(id)).toMatchObject([{ status: "pending", reason: "PoolPriceDeviates" }]);
+    expect(store.conversions.list(id)).toMatchObject([{ status: "pending", reason: "PoolPriceDeviates" }]);
     vi.advanceTimersByTime(30_000);
     sweep.mockImplementationOnce(async (_vault, _token, _amount, _route, _preview, onSigned) => { onSigned("hash", 1); return { txHash: "hash" }; });
     getTransaction.mockResolvedValue({ status: "SUCCESS", returnValue: nativeToScVal(49n, { type: "i128" }) } as never);
     await work();
     expect(sweep.mock.calls[1].slice(0, 4)).toEqual([vault, XLM, "400", "demo"]);
-    expect(store.conversions(id)).toEqual([{
+    expect(store.conversions.list(id)).toEqual([{
       paymentTxHash: "event", token: XLM, amount: "400", status: "succeeded", txHash: "hash", amountOut: "49", outputToken: settlement,
     }]);
   });
 
   it("settles a signed conversion after a restart instead of converting twice", async () => {
-    const { id } = store.create("100", XLM, "", 3600, quotes);
+    const { id } = store.invoices.create("100", XLM, "", 3600, quotes);
     pay(id, XLM, 400n);
-    store.signConversion("event", "hash", 100);
+    store.conversions.sign("event", "hash", 100);
     const sweep = vi.fn();
     const work = makeConversions(server, store, { sweep, balance: vi.fn(async () => 400n) }, settlement);
     getTransaction.mockResolvedValue({ status: "NOT_FOUND", oldestLedgerCloseTime: 1, latestLedgerCloseTime: 99 } as never);
     await work();
-    expect(store.nextConversion()?.txHash).toBe("hash");
+    expect(store.conversions.next()?.txHash).toBe("hash");
     getTransaction.mockResolvedValue({ status: "SUCCESS", returnValue: nativeToScVal(49n, { type: "i128" }) } as never);
     await work();
     await work();
     expect(sweep).not.toHaveBeenCalled();
-    expect(store.conversions(id)).toMatchObject([{ status: "succeeded", amountOut: "49" }]);
+    expect(store.conversions.list(id)).toMatchObject([{ status: "succeeded", amountOut: "49" }]);
   });
 
   it("skips payments the merchant already converted", async () => {
-    const { id } = store.create("100", XLM, "", 3600, quotes);
+    const { id } = store.invoices.create("100", XLM, "", 3600, quotes);
     pay(id, XLM, 400n);
     const sweep = vi.fn();
     await makeConversions(server, store, { sweep, balance: vi.fn(async () => 0n) }, settlement)();
     expect(sweep).not.toHaveBeenCalled();
-    expect(store.conversions(id)).toMatchObject([{ status: "skipped", reason: "ConvertedManually" }]);
+    expect(store.conversions.list(id)).toMatchObject([{ status: "skipped", reason: "ConvertedManually" }]);
   });
 
   it("counts a withdrawal against the oldest payment, not the next customer's", async () => {
     vi.useFakeTimers();
-    const [first, second] = [0, 1].map(() => store.create("100", XLM, "", 3600, quotes).id);
+    const [first, second] = [0, 1].map(() => store.invoices.create("100", XLM, "", 3600, quotes).id);
     pay(first, XLM, 400n, "a");
     pay(second, XLM, 400n, "b");
     let balance = 400n;
@@ -204,12 +204,12 @@ describe("automatic conversion", () => {
     getTransaction.mockResolvedValue({ status: "SUCCESS", returnValue: nativeToScVal(49n, { type: "i128" }) } as never);
     const work = makeConversions(server, store, { sweep, balance: async () => balance }, settlement);
     await work();
-    expect(store.conversions(first)).toMatchObject([{ status: "pending", reason: "BalanceShort" }]);
+    expect(store.conversions.list(first)).toMatchObject([{ status: "pending", reason: "BalanceShort" }]);
     await work();
     vi.advanceTimersByTime(30_000);
     await work();
-    expect(store.conversions(first)).toMatchObject([{ status: "skipped", reason: "ConvertedManually" }]);
-    expect(store.conversions(second)).toMatchObject([{ status: "succeeded", amountOut: "49" }]);
+    expect(store.conversions.list(first)).toMatchObject([{ status: "skipped", reason: "ConvertedManually" }]);
+    expect(store.conversions.list(second)).toMatchObject([{ status: "succeeded", amountOut: "49" }]);
     expect(sweep).toHaveBeenCalledTimes(1);
   });
 });

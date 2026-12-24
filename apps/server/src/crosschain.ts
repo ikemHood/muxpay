@@ -62,10 +62,10 @@ export function makeCrossChain(server: rpc.Server, store: Store, relayer: Keypai
     if (sourceDomain !== ARC_DOMAIN || typeof burn !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(burn)) {
       throw new CrossChainError("Supply a supported sourceDomain and a burn transaction hash", 400);
     }
-    if (!store.invoice(invoiceId)) throw new CrossChainError("Invoice not found", 404);
+    if (!store.invoices.get(invoiceId)) throw new CrossChainError("Invoice not found", 404);
     const burnTxHash = burn.toLowerCase();
     // Rows are per invoice, so nobody can block a payment by claiming its burn for a different invoice first.
-    const saved = () => store.crossChain(invoiceId).find((transfer) => transfer.burnTxHash === burnTxHash);
+    const saved = () => store.transfers.list(invoiceId).find((transfer) => transfer.burnTxHash === burnTxHash);
     const existing = saved();
     if (existing && existing.status !== "failed") return existing;
     // Only a real burn may take a slot, so made-up hashes cannot crowd out customers. If Arc is down, let Circle decide.
@@ -74,12 +74,12 @@ export function makeCrossChain(server: rpc.Server, store: Store, relayer: Keypai
       return true;
     });
     if (burned === undefined) throw new CrossChainError("Arc has no record of this transaction yet. Try again shortly", 404);
-    if (burned && store.openTransfers() >= MAX_OPEN) {
+    if (burned && store.transfers.countOpen() >= MAX_OPEN) {
       throw new CrossChainError("Too many transfers in progress. Try again shortly", 429);
     }
-    store.saveTransfer(sourceDomain, burnTxHash, invoiceId);
+    store.transfers.save(sourceDomain, burnTxHash, invoiceId);
     if (!burned) {
-      store.updateTransfer({ sourceDomain, burnTxHash, invoiceId }, "failed", null, "This transaction did not send USDC through Circle");
+      store.transfers.update({ sourceDomain, burnTxHash, invoiceId }, "failed", null, "This transaction did not send USDC through Circle");
     }
     return saved()!;
   }
@@ -91,7 +91,7 @@ export function makeCrossChain(server: rpc.Server, store: Store, relayer: Keypai
     const attested = response.ok
       ? (await response.json() as { messages?: { status: string; message: string; attestation: string }[] }).messages?.[0] : undefined;
     if (attested?.status !== "complete") {
-      if (!attested && Date.now() - row.createdAt > GIVE_UP_MS) store.updateTransfer(row, "failed", null, "Circle has no record of this transfer");
+      if (!attested && Date.now() - row.createdAt > GIVE_UP_MS) store.transfers.update(row, "failed", null, "Circle has no record of this transfer");
       return;
     }
     const encoded = hexToBytes(attested.message);
@@ -99,8 +99,8 @@ export function makeCrossChain(server: rpc.Server, store: Store, relayer: Keypai
     try { message = parseCctpMessage(encoded); } catch { /* Any CCTP transfer can be submitted here. */ }
     if (!message || message.sourceDomain !== row.sourceDomain || message.destinationDomain !== STELLAR_DOMAIN ||
         message.mintRecipient !== forwarderBytes32 || message.destinationCaller !== forwarderBytes32 ||
-        message.forwardRecipient !== store.invoiceMerchant(row.invoiceId)!.vault || message.invoiceId !== BigInt(row.invoiceId)) {
-      store.updateTransfer(row, "failed", null, "This transfer does not pay this invoice");
+        message.forwardRecipient !== store.merchants.ofInvoice(row.invoiceId)!.vault || message.invoiceId !== BigInt(row.invoiceId)) {
+      store.transfers.update(row, "failed", null, "This transfer does not pay this invoice");
       return;
     }
     const { nonce } = message;
@@ -108,22 +108,22 @@ export function makeCrossChain(server: rpc.Server, store: Store, relayer: Keypai
       // Circle accepts each nonce once, which also makes a retry after a lost response safe.
       if (scValToNative(await simulate(server, new Contract(CCTP_TRANSMITTER).call("is_nonce_used", bytes(nonce))))) {
         const ours = row.txHash && (await server.getTransaction(row.txHash)).status === rpc.Api.GetTransactionStatus.SUCCESS;
-        store.updateTransfer(row, "delivered", ours ? row.txHash : null);
+        store.transfers.update(row, "delivered", ours ? row.txHash : null);
         return;
       }
       const transaction = await prepare(server, relayer.publicKey(),
         new Contract(CCTP_FORWARDER).call("mint_and_forward", bytes(encoded), bytes(hexToBytes(attested.attestation))));
       transaction.sign(relayer);
       const txHash = Buffer.from(transaction.hash()).toString("hex");
-      store.updateTransfer(row, "delivering", txHash);
+      store.transfers.update(row, "delivering", txHash);
       await submit(server, transaction);
-      store.updateTransfer(row, "delivered", txHash);
+      store.transfers.update(row, "delivered", txHash);
     });
   }
 
   async function processPending() {
-    for (const row of store.dueTransfers()) {
-      store.delayTransfer(row);
+    for (const row of store.transfers.due()) {
+      store.transfers.delay(row);
       await deliver(row).catch((error) => console.error(`Cross-chain transfer ${row.burnTxHash}`, error));
     }
   }

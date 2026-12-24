@@ -4,7 +4,7 @@ import { Link } from "../router";
 import { storage } from "../storage";
 import { Spinner, Status } from "../ui";
 import type { Data } from "./Dashboard";
-import { PaymentDetail } from "./Payments";
+import { PaymentDetail } from "./PaymentDetail";
 import { Snippet, snippetKey } from "./Products";
 
 export function Home(data: Data) {

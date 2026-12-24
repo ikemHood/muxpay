@@ -4,6 +4,8 @@
 
 Everything here is on Stellar testnet. The vault below is the default merchant's. Each merchant who signs up gets their own. These transactions were recorded with the deployment listed here; later contract changes need a new deployment.
 
+The live contracts were built from commit [`9d3fc4f`](https://github.com/ikemHood/muxpay/tree/9d3fc4f/contracts). The contract source was split into smaller files after that, with the same public functions, errors and events, so building the current source gives different hashes.
+
 ## Live site
 
 [muxpay.vercel.app](https://muxpay.vercel.app) has its own contracts:

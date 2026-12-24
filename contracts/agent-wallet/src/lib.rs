@@ -1,85 +1,48 @@
 #![no_std]
+//! A wallet an AI agent can spend from, within limits its owner sets.
+//!
+//! The work happens in:
+//! - `config`: owner, agent key, approved merchants and pausing
+//! - `budget`: spending limits per token
+//! - `spending`: what the agent's signature is allowed to do
 
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
-    contract, contracterror, contractimpl, contracttype,
+    contract, contractimpl,
     crypto::Hash,
-    symbol_short, token, Address, BytesN, Env, MuxedAddress, TryFromVal, Vec,
+    token, Address, BytesN, Env, MuxedAddress, Vec,
 };
 
-#[contracterror]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u32)]
-pub enum Error {
-    BudgetExceeded = 1,
-    MerchantNotAllowed = 2,
-    NotAllowed = 3,
-    Paused = 4,
-    NoBudget = 5,
-}
+mod budget;
+mod config;
+mod spending;
+mod types;
 
-#[contracttype]
-enum Key {
-    Owner,
-    Agent,
-    Budget(Address),
-    Merchant(Address),
-    Paused,
-}
-
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Budget {
-    pub limit: i128,
-    pub period_secs: u64,
-    pub spent: i128,
-    pub remaining: i128,
-    pub resets_at: u64,
-}
+pub use types::{Budget, Error};
 
 #[contract]
 pub struct AgentWallet;
 
-fn extend(env: &Env) {
-    let max = env.storage().max_ttl();
-    env.storage().instance().extend_ttl(max / 2, max);
-}
-
-fn admin(env: &Env) {
-    AgentWallet::owner(env.clone()).require_auth();
-    extend(env);
-}
-
 #[contractimpl]
 impl AgentWallet {
     pub fn __constructor(env: Env, owner: Address, agent: BytesN<32>) {
-        env.storage().instance().set(&Key::Owner, &owner);
-        env.storage().instance().set(&Key::Agent, &agent);
-        extend(&env);
+        config::init(&env, &owner, &agent);
     }
 
     pub fn owner(env: Env) -> Address {
-        env.storage().instance().get(&Key::Owner).unwrap()
+        config::owner(&env)
     }
 
     pub fn agent(env: Env) -> BytesN<32> {
-        env.storage().instance().get(&Key::Agent).unwrap()
+        config::agent(&env)
     }
 
     pub fn set_agent(env: Env, agent: BytesN<32>) {
-        admin(&env);
-        env.storage().instance().set(&Key::Agent, &agent);
+        config::set_agent(&env, &agent);
     }
 
     pub fn budget(env: Env, token: Address) -> Option<Budget> {
-        let mut budget: Budget = env.storage().instance().get(&Key::Budget(token))?;
-        let now = env.ledger().timestamp();
-        if now >= budget.resets_at {
-            budget.spent = 0;
-            budget.remaining = budget.limit;
-            budget.resets_at = now.saturating_add(budget.period_secs);
-        }
-        Some(budget)
+        budget::get(&env, token)
     }
 
     pub fn set_budget(
@@ -88,52 +51,31 @@ impl AgentWallet {
         limit: i128,
         period_secs: u64,
     ) -> Result<(), Error> {
-        admin(&env);
-        if limit < 0 || period_secs == 0 {
-            return Err(Error::NotAllowed);
-        }
-        let now = env.ledger().timestamp();
-        let previous = Self::budget(env.clone(), token.clone());
-        let spent = previous.as_ref().map_or(0, |budget| budget.spent);
-        let resets_at = previous.map_or(now.saturating_add(period_secs), |budget| budget.resets_at);
-        let budget = Budget {
-            limit,
-            period_secs,
-            spent,
-            remaining: (limit - spent).max(0),
-            resets_at,
-        };
-        env.storage().instance().set(&Key::Budget(token), &budget);
-        Ok(())
+        budget::set(&env, token, limit, period_secs)
     }
 
     pub fn allow_merchant(env: Env, merchant: Address) {
-        admin(&env);
-        env.storage()
-            .instance()
-            .set(&Key::Merchant(merchant), &true);
+        config::allow_merchant(&env, merchant);
     }
 
     pub fn remove_merchant(env: Env, merchant: Address) {
-        admin(&env);
-        env.storage().instance().remove(&Key::Merchant(merchant));
+        config::remove_merchant(&env, merchant);
     }
 
     pub fn is_allowed(env: Env, merchant: Address) -> bool {
-        env.storage().instance().has(&Key::Merchant(merchant))
+        config::is_allowed(&env, merchant)
     }
 
     pub fn set_paused(env: Env, paused: bool) {
-        admin(&env);
-        env.storage().instance().set(&Key::Paused, &paused);
+        config::set_paused(&env, paused);
     }
 
     pub fn paused(env: Env) -> bool {
-        env.storage().instance().get(&Key::Paused).unwrap_or(false)
+        config::paused(&env)
     }
 
     pub fn withdraw(env: Env, token: Address, to: MuxedAddress, amount: i128) -> Result<(), Error> {
-        admin(&env);
+        config::require_owner(&env);
         if amount <= 0 {
             return Err(Error::NotAllowed);
         }
@@ -157,54 +99,7 @@ impl CustomAccountInterface for AgentWallet {
         signature: Self::Signature,
         auth_contexts: Vec<Context>,
     ) -> Result<(), Error> {
-        env.crypto().ed25519_verify(
-            &Self::agent(env.clone()),
-            &signature_payload.into(),
-            &signature,
-        );
-        if Self::paused(env.clone()) {
-            return Err(Error::Paused);
-        }
-        if auth_contexts.is_empty() {
-            return Err(Error::NotAllowed);
-        }
-        let wallet = env.current_contract_address();
-        for context in auth_contexts {
-            let Context::Contract(call) = context else {
-                return Err(Error::NotAllowed);
-            };
-            if call.contract == wallet
-                || call.fn_name != symbol_short!("transfer")
-                || call.args.len() != 3
-            {
-                return Err(Error::NotAllowed);
-            }
-            let from = Address::try_from_val(&env, &call.args.get_unchecked(0))
-                .map_err(|_| Error::NotAllowed)?;
-            let to = MuxedAddress::try_from_val(&env, &call.args.get_unchecked(1))
-                .map_err(|_| Error::NotAllowed)?;
-            let amount = i128::try_from_val(&env, &call.args.get_unchecked(2))
-                .map_err(|_| Error::NotAllowed)?;
-            if from != wallet || amount <= 0 {
-                return Err(Error::NotAllowed);
-            }
-            if !Self::is_allowed(env.clone(), to.address()) {
-                return Err(Error::MerchantNotAllowed);
-            }
-            let mut budget =
-                Self::budget(env.clone(), call.contract.clone()).ok_or(Error::NoBudget)?;
-            budget.spent = budget
-                .spent
-                .checked_add(amount)
-                .filter(|spent| *spent <= budget.limit)
-                .ok_or(Error::BudgetExceeded)?;
-            budget.remaining = budget.limit - budget.spent;
-            env.storage()
-                .instance()
-                .set(&Key::Budget(call.contract), &budget);
-        }
-        extend(&env);
-        Ok(())
+        spending::check(&env, signature_payload, &signature, auth_contexts)
     }
 }
 

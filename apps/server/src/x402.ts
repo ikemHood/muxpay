@@ -8,7 +8,7 @@ import { XLM, scAddress, scSymbol } from "@muxpay/sdk/stellar";
 import { lockedValuation } from "@muxpay/sdk/quotes";
 import { STELLAR_NETWORK } from "@muxpay/sdk/x402";
 import type { Context } from "hono";
-import { publicOrigin } from "./auth";
+import { publicOrigin } from "./http";
 import type { Config } from "./config";
 import type { Store } from "./db";
 
@@ -69,7 +69,7 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
   const remove = (row: Pending) => store.db.prepare("DELETE FROM x402_settlements WHERE hash = ?").run(row.hash);
 
   async function reconcile(row: Pending) {
-    const { vault } = store.invoiceMerchant(row.invoice)!;
+    const { vault } = store.merchants.ofInvoice(row.invoice)!;
     const result = await server.getTransaction(row.hash);
     if (result.status === "FAILED" ||
         (result.status === "NOT_FOUND" && result.latestLedgerCloseTime > row.expires)) {
@@ -93,7 +93,7 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
             payment.token !== row.token || payment.from !== row.payer || payment.to !== vault ||
             payment.toMuxedId !== expectedId) continue;
         store.transaction(() => {
-          store.recordPayment({ ...payment, toMuxedId: BigInt(row.invoice) }, event.id, event.ledgerClosedAt);
+          store.payments.record({ ...payment, toMuxedId: BigInt(row.invoice) }, event.id, event.ledgerClosedAt);
           remove(row);
         });
         return true;
@@ -115,16 +115,16 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
       }
     },
     async handle(c: Context, id: string) {
-      const row = store.invoice(id);
+      const row = store.invoices.get(id);
       if (!row) return c.json({ error: "Invoice not found" }, 404);
-      const receipt = () => c.json({ invoice: store.invoice(id), payments: store.payments(id) });
+      const receipt = () => c.json({ invoice: store.invoices.get(id), payments: store.payments.list(id) });
       if (row.status === "refunded") return c.json({ error: "Invoice refunded" }, 409);
       if (row.status === "paid" || row.status === "overpaid") return receipt();
       const [existing] = pending(id);
       if (existing) return c.json({ status: "settlement_pending", transaction: existing.hash }, 202);
       if (row.expiresAt <= Date.now()) return c.json({ error: "Invoice expired" }, 410);
-      const { vault } = store.invoiceMerchant(id)!;
-      const usd = store.usdInvoice(id);
+      const { vault } = store.merchants.ofInvoice(id)!;
+      const usd = store.invoices.usd(id);
       const quotes = usd ? lockedValuation(BigInt(row.amount), usd.quotes, usd.totals).dueQuotes
         : [{ token: row.token, amount: (BigInt(row.amount) - BigInt(row.paidAmount)).toString() }];
       const accepts: PaymentRequirements[] = quotes.filter(({ token }) => config.acceptedTokens.includes(token))
@@ -178,8 +178,8 @@ export function makeX402(server: rpc.Server, store: Store, config: Config, secre
             const op = tx.operations[0];
             if (op.type !== "invokeHostFunction" || op.func.type !== "hostFunctionTypeInvokeContract") throw new Error("Unexpected settlement operation");
             const payer: string = Address.fromScVal(op.func.invokeContract.args[0]).toString();
-            const current = store.invoice(id);
-            const currentUsd = store.usdInvoice(id);
+            const current = store.invoices.get(id);
+            const currentUsd = store.invoices.usd(id);
             const due = currentUsd
               ? lockedValuation(BigInt(row.amount), currentUsd.quotes, currentUsd.totals).dueQuotes
                 .find(({ token }) => token === terms.asset)?.amount

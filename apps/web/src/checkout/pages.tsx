@@ -5,7 +5,8 @@ import type { InvoiceDetail, PublicProduct } from "@muxpay/sdk/types";
 import { navigate } from "../router";
 import { storage } from "../storage";
 import { Spinner } from "../ui";
-import { Checkout, Shell } from "./Checkout";
+import { Checkout } from "./Checkout";
+import { Shell } from "./Shell";
 import "./checkout.css";
 
 /** Messages for embed.js on the merchant's page. They carry no secrets and only drive the interface. */

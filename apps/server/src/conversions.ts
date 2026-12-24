@@ -10,39 +10,39 @@ export function makeConversions(server: rpc.Server, store: Store, treasury: Trea
   async function settle(row: ConversionRow) {
     const result = await server.getTransaction(row.txHash!);
     if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      store.finishConversion(row.eventId, String(scValToNative(result.returnValue!)), settlement);
+      store.conversions.finish(row.eventId, String(scValToNative(result.returnValue!)), settlement);
     } else if (result.status === rpc.Api.GetTransactionStatus.FAILED) {
-      store.retryConversion(row, "SweepFailed");
+      store.conversions.retry(row, "SweepFailed");
     } else if (result.oldestLedgerCloseTime > row.expiresAt!) {
       // It may have succeeded. Converting again could sell someone else's deposit.
-      store.skipConversion(row.eventId, "OutsideRpcHistory");
+      store.conversions.skip(row.eventId, "OutsideRpcHistory");
     } else if (result.latestLedgerCloseTime > row.expiresAt!) {
-      store.retryConversion(row, "SweepFailed");
+      store.conversions.retry(row, "SweepFailed");
     }
   }
 
   return async function processPending() {
-    const row = store.nextConversion();
+    const row = store.conversions.next();
     if (!row) return;
     if (row.txHash) return settle(row);
     const balance = await treasury.balance(row.vault, row.token);
-    if (balance < BigInt(row.amount)) return store.skipConversion(row.eventId, "ConvertedManually");
+    if (balance < BigInt(row.amount)) return store.conversions.skip(row.eventId, "ConvertedManually");
     // Some of the money was withdrawn. Withdrawals take the oldest deposits first, so later customers' money stays theirs.
-    if (balance < BigInt(row.amount) + store.laterDeposits(row)) {
+    if (balance < BigInt(row.amount) + store.conversions.laterDeposits(row)) {
       // Look twice: this node may not have seen the newest deposit yet.
-      return row.attempts ? store.skipConversion(row.eventId, "ConvertedManually") : store.retryConversion(row, "BalanceShort");
+      return row.attempts ? store.conversions.skip(row.eventId, "ConvertedManually") : store.conversions.retry(row, "BalanceShort");
     }
     let signed: ConversionRow | undefined;
     try {
       const { reason } = await treasury.sweep(row.vault, row.token, row.amount, "demo", false, (txHash, expiresAt) => {
-        store.signConversion(row.eventId, txHash, expiresAt);
+        store.conversions.sign(row.eventId, txHash, expiresAt);
         signed = { ...row, txHash, expiresAt };
       });
       if (signed) await settle(signed);
-      else store.retryConversion(row, reason ?? "SweepFailed");
+      else store.conversions.retry(row, reason ?? "SweepFailed");
     } catch (error) {
       if (error instanceof TreasuryError && error.status === 409) return;
-      if (!signed) store.retryConversion(row, "Unavailable");
+      if (!signed) store.conversions.retry(row, "Unavailable");
       throw error;
     }
   };
