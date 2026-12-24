@@ -2,32 +2,40 @@
 
 [Back to the README](../README.md)
 
-Everything here is on Stellar testnet. The vault below is the default merchant's. Each merchant who signs up gets their own. These transactions were recorded with the deployment listed here; later contract changes need a new deployment.
-
-The live contracts were built from commit [`9d3fc4f`](https://github.com/ikemHood/muxpay/tree/9d3fc4f/contracts). The contract source was split into smaller files after that, with the same public functions, errors and events, so building the current source gives different hashes.
+Everything here is on Stellar testnet.
 
 ## Live site
 
-[muxpay.vercel.app](https://muxpay.vercel.app) has its own contracts:
+[muxpay.vercel.app](https://muxpay.vercel.app) has its own contracts, deployed on December 24, 2026 from commit [`c0f76f0`](https://github.com/ikemHood/muxpay/tree/c0f76f0/contracts). The code on chain has the same hash as a build of that commit:
 
-| Contract | ID |
-| --- | --- |
-| Default vault | `CAHP24OWYGLTYPG2EWSABZOGCEMGJK4DYPW4PJJRTTNEJA7WI56Z6MT6` |
-| PriceGuard | `CCZLP7URTGV6L6SB6Y7ELI7ZFCXD2S4I3ENTQEPG6636Y7CQFBHV2O2Q` |
-| RefundSwap | `CALCLWZKDEKCOFSCX4L7DCPMERGT4KOAJJOJ3EENMBZ6QZC7OUXSL4EY` |
-| mUSDC SAC | `CBFXA5XOLFRJHMXRLL6PXMGBE4S3PSGGYCYTJ4OO7VM645SAX26M6S2A` |
-| XLM/mUSDC pair | `CD27SSOPJKZCPGP7NOWAHIT3GSRHK2UGYUNHMEHJZYQIFYMS4H4BBXZD` |
+| Contract | ID | WASM hash |
+| --- | --- | --- |
+| Merchant vault, from the sale below | `CC5D27LC4ZJ3JQ7XPK2LTBBBJPF5AYGJNBDMLC34RH4QXQPEC33VB43U` | `cdc42beedfd44758ecab9891d87a2dadf8e525d9db969abb921f52cfbbf59c4b` |
+| PriceGuard | `CBDRLXGW26X7SNV6WLXMRYZIERPWZUAWI6AEJHGG5FCOKI65PWZRDVI3` | `1fd61554a330fc3a65639cb42249fb3fffa609866cfef77d02efd8e1efb52c9e` |
+| RefundSwap | `CDFNZN7E55YZY23YG53VYFYWIG6PHWZGCN4XVRRCQDPWSZSGNCWLFAMG` | `3094a06d21870dc2c5c7b051567ae0142cc4973c3eb7dd67b7c8c31e29c9a3e8` |
+| Agent wallet | `CBEXR2XWRKPZOT25FBP5FZHTXF3RGPZSBQFJA6UANU5P6LU4TI2YPESQ` | `26be01ef7a619dddf10c6cbf8c5fd0eca4b66dde878eeda53f581e6c49cbd78c` |
+| mUSDC SAC | `CBFXA5XOLFRJHMXRLL6PXMGBE4S3PSGGYCYTJ4OO7VM645SAX26M6S2A` | |
+| XLM/mUSDC pair | `CD27SSOPJKZCPGP7NOWAHIT3GSRHK2UGYUNHMEHJZYQIFYMS4H4BBXZD` | |
 
-A script ran a new merchant through the live site, on vault `CASAQZPTS4DKVV63O2QJDMZUJGST7CN6BZ4SSFXFJUCQF6GFTZNVL2Q2`. It sold a $0.50 product twice, withdrew one sale and refunded the other. The refunded customer had paid 4.268 XLM and got 4.2424322 XLM back:
+Every new merchant's vault runs the vault code above. A vault cannot be upgraded, not even by MuxPay, so vaults created before that date keep the code from commit [`9d3fc4f`](https://github.com/ikemHood/muxpay/tree/9d3fc4f/contracts) or earlier. That includes the server's built-in vault, `CAHP24OWYGLTYPG2EWSABZOGCEMGJK4DYPW4PJJRTTNEJA7WI56Z6MT6`. The public functions are the same.
+
+A script ran a new merchant through the live site. The vault was ready in 8 seconds. It sold a $0.50 product twice, withdrew one sale and refunded the other. The refunded customer had paid 4.279 XLM and got 4.2533644 XLM back:
 
 | Step | Stellar Expert |
 | --- | --- |
-| Customer pays in XLM | [9f4d445b…8fed797d](https://stellar.expert/explorer/testnet/tx/9f4d445bccfa42a15d6f7ad2b3fc663f12e25e28701e55ead43252318fed797d) |
-| Automatic conversion to mUSDC | [8d7f73d1…fe47e308](https://stellar.expert/explorer/testnet/tx/8d7f73d178b93aacc96705d897ff8fa684b1fd96e209da4b9ca417b9fe47e308) |
-| Merchant refunds the second sale in XLM | [caf37794…057b2268](https://stellar.expert/explorer/testnet/tx/caf377942ee683cbcd3327ed5b3bd1f6009b88808bedfe9d8b07800f057b2268) |
-| Merchant withdraws mUSDC | [36f94501…11fa2c9f](https://stellar.expert/explorer/testnet/tx/36f94501f028adc930b37d055b5c278c1f1f52e9e1bcd57c18c7bee811fa2c9f) |
+| Customer pays in XLM | [1b93a8b6…3c82a0fa](https://stellar.expert/explorer/testnet/tx/1b93a8b62a0576a0ba9c5db755560b199c35a60f58780b15e4195c433c82a0fa) |
+| Automatic conversion to mUSDC | [4da5586a…6fc3ceca](https://stellar.expert/explorer/testnet/tx/4da5586a0f7a5461106deb084db01eb1c4c188b07d2711b5321aab406fc3ceca) |
+| Merchant refunds the second sale in XLM | [e9b946ec…17c2475b](https://stellar.expert/explorer/testnet/tx/e9b946eca48c5b04c5aebdedc2a75039325cd2f558450a3161271f9817c2475b) |
+| Merchant withdraws mUSDC | [03e752fb…b9742f8f](https://stellar.expert/explorer/testnet/tx/03e752fb7d0cc1b8c2be6eb9995f9113a017b80ad894766c058b1ea9b9742f8f) |
 
-The rest of this page covers the development deployment.
+A $100 sale on another new vault, `CASGNFB4NRIJ53B6LNRLA5Z3ML4JKPIQY7CHT65JZ7PTHIOTBEBZ67OA`:
+
+| Step | Stellar Expert |
+| --- | --- |
+| Customer pays 856.117 XLM | [5e025a2b…38c0ce72](https://stellar.expert/explorer/testnet/tx/5e025a2bcf0f64d4a2e02fe1f4d994b11b6477bcaa8cff7ea1e82fdb38c0ce72) |
+| Automatic conversion to 99.3570567 mUSDC | [a37131ce…79782b92](https://stellar.expert/explorer/testnet/tx/a37131ceb58e55ca54d9b263d366ed1a5a3ab42c2de158a66cca29bf79782b92) |
+
+The rest of this page covers the development deployment. It was recorded with earlier versions of the contracts, on the default merchant's vault.
 
 ## Contracts
 
