@@ -11,13 +11,14 @@ import { makeRefunds, RefundError } from "./refunds";
 import { makeTreasury } from "./treasury";
 import { makeLock, makeVaultWorker } from "./vaults";
 import { deliverWebhooks, makeWatcher } from "./watcher";
+import type { Send } from "./watcher";
 import { makeX402 } from "./x402";
 
 /** Background work to repeat, waiting `delay` milliseconds between runs. */
 export interface Job { label: string; delay: number; work: () => Promise<void> }
 
 /** Builds the API and its background jobs. The host serves one and repeats the other. */
-export function createService(config: Config, database: Database) {
+export function createService(config: Config, database: Database, sendWebhook?: Send) {
   const store = new Store(database, config.vault, Boolean(config.webhook), config.autoConvert);
   const server = new rpc.Server(config.rpcUrl, { allowHttp: config.rpcUrl.startsWith("http://"), timeout: 15_000 });
   const refunds = makeRefunds(server, store, config);
@@ -65,7 +66,7 @@ export function createService(config: Config, database: Database) {
       }
     });
   }
-  if (config.webhook) job("Webhook delivery", 1000, () => deliverWebhooks(store, config.webhook!));
+  job("Webhook delivery", 1000, () => deliverWebhooks(store, config.webhook, sendWebhook));
 
   return { app, jobs };
 }

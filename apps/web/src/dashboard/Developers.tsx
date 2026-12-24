@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { api, errorMessage } from "../api";
 import { Copy, Dialog } from "../ui";
 import type { Data } from "./Dashboard";
@@ -49,6 +50,7 @@ export function Developers({ merchant }: Data) {
         onClick={() => exists ? setConfirming(true) : void generate()}>{exists ? "Replace API key" : "Create API key"}</button>
       {error && <p className="notice" role="alert">{error}</p>}
     </section>
+    <Webhook />
     <section className="card">
       <h2>Create an invoice</h2>
       <p className="muted">Amounts have 7 decimal places, so <code>140000000</code> is $14.00. The response includes a payment link, <code>payUri</code>.</p>
@@ -70,6 +72,88 @@ export function Developers({ merchant }: Data) {
       </div>
     </Dialog>}
   </div>;
+}
+
+interface WebhookSetting { url: string | null; secret?: string; fromEnv?: boolean }
+
+function Webhook() {
+  const [saved, setSaved] = useState<WebhookSetting>();
+  const [url, setUrl] = useState("");
+  const [secret, setSecret] = useState("");
+  const [confirming, setConfirming] = useState<"secret" | "remove">();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  function show(next: WebhookSetting) {
+    setSaved(next);
+    setUrl(next.url ?? "");
+    setSecret((last) => next.secret ?? (next.url ? last : ""));
+  }
+
+  async function run(work: () => Promise<WebhookSetting>) {
+    setConfirming(undefined);
+    setBusy(true);
+    setError("");
+    try {
+      show(await work());
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => { void run(() => api<WebhookSetting>("me/webhook")); }, []);
+
+  function save(event: FormEvent) {
+    event.preventDefault();
+    void run(() => api<WebhookSetting>("me/webhook", { url: url.trim() }));
+  }
+
+  async function remove() {
+    const response = await fetch("/api/me/webhook", { method: "DELETE" });
+    if (!response.ok) throw new Error("Could not remove the webhook. Try again.");
+    return { url: null };
+  }
+
+  return <section className="card">
+    <h2>Webhook</h2>
+    <p className="muted">MuxPay posts an event to this address when an invoice is paid or refunded.</p>
+    {secret && <div className="snippet" role="status">
+      <p className="notice">Copy this signing secret now. It is shown only once.</p>
+      <pre tabIndex={0}><code>{secret}</code></pre>
+      <Copy className="btn dark" value={secret} label="Copy secret" />
+    </div>}
+    {saved && <form className="stack" onSubmit={save}>
+      <label className="field">Address
+        <input type="url" value={url} onChange={(event) => setUrl(event.target.value)} required
+          placeholder="https://shop.example/muxpay" />
+      </label>
+      <div className="row">
+        <button className="btn ghost" type="submit" disabled={busy || !url.trim()}>Save</button>
+        {saved.url && <>
+          <button className="btn ghost" type="button" disabled={busy} onClick={() => setConfirming("secret")}>New secret</button>
+          <button className="btn ghost" type="button" disabled={busy} onClick={() => setConfirming("remove")}>Remove</button>
+        </>}
+      </div>
+    </form>}
+    {error && <p className="notice" role="alert">{error}</p>}
+    {confirming === "secret" && <Dialog title="Replace the signing secret?" onClose={() => setConfirming(undefined)}>
+      <p>Events are signed with the new secret straight away, so your server rejects them until you update it.</p>
+      <div className="row">
+        <button className="btn danger" type="button"
+          onClick={() => void run(() => api<WebhookSetting>("me/webhook/secret", {}))}>Replace secret</button>
+        <button className="btn ghost" type="button" onClick={() => setConfirming(undefined)}>Keep it</button>
+      </div>
+    </Dialog>}
+    {confirming === "remove" && <Dialog title="Remove your webhook?" onClose={() => setConfirming(undefined)}>
+      <p>Events that have not been delivered yet are dropped, and the secret stops being used.</p>
+      <div className="row">
+        <button className="btn danger" type="button" onClick={() => void run(remove)}>Remove</button>
+        <button className="btn ghost" type="button" onClick={() => setConfirming(undefined)}>Keep it</button>
+      </div>
+    </Dialog>}
+  </section>;
 }
 
 function Code({ text }: { text: string }) {

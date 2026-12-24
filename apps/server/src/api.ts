@@ -9,6 +9,7 @@ import { invoiceRoutes } from "./routes/invoices";
 import { productRoutes } from "./routes/products";
 import type { Services } from "./routes/shared";
 import { treasuryRoutes } from "./routes/treasury";
+import { webhookRoutes } from "./routes/webhook";
 
 export function createApi(
   store: Store,
@@ -43,5 +44,6 @@ export function createApi(
   invoiceRoutes(app, services);
   treasuryRoutes(app, services);
   productRoutes(app, services);
+  webhookRoutes(app, store, config);
   return app;
 }

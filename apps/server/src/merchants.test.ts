@@ -623,6 +623,32 @@ describe("event watcher", () => {
     await makeWatcher(server, store, config)();
     expect(store.cursors.get(0)).toEqual({ ledger: 90, token: cursorAt(90n) });
   });
+
+  // The RPC rejects with a plain object, not an Error.
+  const outOfRange = { code: -32600, message: "startLedger must be within the ledger range: 500 - 1000" };
+
+  it("restarts from the oldest ledger when the saved cursor is older than the RPC history", async () => {
+    vi.spyOn(server, "getHealth").mockResolvedValue({ latestLedger: 1000, oldestLedger: 500 } as never);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    store.cursors.save({ ledger: 90, token: cursorAt(90n) });
+    const getEvents = vi.spyOn(server, "getEvents").mockRejectedValueOnce(outOfRange)
+      .mockResolvedValue({ events: [], latestLedger: 1000, cursor: cursorAt(1000n) } as never);
+    await makeWatcher(server, store, config)();
+    expect(getEvents.mock.calls[1][0]).toMatchObject({ startLedger: 500 });
+    expect(store.cursors.get(0)).toEqual({ ledger: 1000, token: cursorAt(1000n) });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ledgers 90 to 499 were not read"));
+    warn.mockRestore();
+  });
+
+  it("keeps the cursor on other errors, and on a range error that is not about old history", async () => {
+    vi.spyOn(server, "getHealth").mockResolvedValue({ latestLedger: 1000, oldestLedger: 500 } as never);
+    for (const [ledger, error] of [[90n, { code: -32603, message: "database is busy" }], [2000n, outOfRange]] as const) {
+      store.cursors.save({ ledger: Number(ledger), token: cursorAt(ledger) });
+      vi.spyOn(server, "getEvents").mockReset().mockRejectedValue(error);
+      await expect(makeWatcher(server, store, config)()).rejects.toBe(error);
+      expect(store.cursors.get(0)).toEqual({ ledger: Number(ledger), token: cursorAt(ledger) });
+    }
+  });
 });
 
 it("upgrades a single-merchant database without losing its cursor or data", () => {

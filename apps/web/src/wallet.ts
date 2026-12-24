@@ -1,27 +1,69 @@
 import { Contract, Networks, StrKey, Transaction, rpc, scValToNative } from "@stellar/stellar-sdk";
 import type { xdr } from "@stellar/stellar-sdk";
 import { StellarWalletsKit } from "@creit.tech/stellar-wallets-kit/sdk";
+import { ALBEDO_ID, AlbedoModule } from "@creit.tech/stellar-wallets-kit/modules/albedo";
 import { VARIAL_ID, VarialModule } from "@creit.tech/stellar-wallets-kit/modules/varial";
+import { XBULL_ID, xBullModule } from "@creit.tech/stellar-wallets-kit/modules/xbull";
 import { Networks as WalletNetworks } from "@creit.tech/stellar-wallets-kit/types";
 import { prepare, scAddress, scAmount, simulate, SimulationError, submit, transfer, trustlineFor } from "@muxpay/sdk/stellar";
 import type { Invoice } from "@muxpay/sdk/types";
+import { storage } from "./storage";
 
-let initialized = false;
+// List a wallet only once it has passed a testnet check of everything it is offered for.
+const varial = new VarialModule();
+// The merchant's wallets. xBull cannot read a W address, so it cannot pay.
+const wallets = [varial, new xBullModule()];
+// The customer's. Albedo cannot sign the sign-in message, so it can only pay.
+const payers = [varial, new AlbedoModule()];
 
-function initialize() {
-  if (initialized) return;
-  StellarWalletsKit.init({ modules: [new VarialModule()], network: WalletNetworks.TESTNET });
-  initialized = true;
+const rememberedWallet = (address: string) => `muxpay:wallet:${address}`;
+
+function initialize(modules = wallets) {
+  StellarWalletsKit.init({ modules, network: WalletNetworks.TESTNET });
 }
 
-async function connect() {
-  initialize();
+/**
+ * Web wallets open a window, which browsers allow only straight after a click. Network calls come between
+ * the customer's click and the signature, so ask for another one. A blocked window would wait forever.
+ */
+function fromClick<T>(open: () => Promise<T>): Promise<T> {
+  const { productId, productName } = StellarWalletsKit.selectedModule;
+  if (productId !== XBULL_ID && productId !== ALBEDO_ID) return open();
+  return new Promise<T>((resolve, reject) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "dialog";
+    const body = document.createElement("div");
+    body.className = "dialog-body";
+    const button = (label: string, className: string, onClick: () => void) => {
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = className;
+      element.textContent = label;
+      element.onclick = () => { dialog.remove(); onClick(); };
+      return element;
+    };
+    const cancel = () => reject(new Error("Cancelled"));
+    // The window must open inside the click itself, so call `open` before anything else is awaited.
+    body.append(button(`Continue in ${productName}`, "btn primary big", () => open().then(resolve, reject)),
+      button("Cancel", "text-button", cancel));
+    dialog.oncancel = () => { dialog.remove(); cancel(); };
+    dialog.append(body);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+const notConnected = (wallet = "your wallet") =>
+  `Wallet not connected. Unlock ${wallet}, approve the connection and try again.`;
+
+async function connect(modules = wallets) {
+  initialize(modules);
 
   let address: string;
   try {
     ({ address } = await StellarWalletsKit.authModal());
   } catch {
-    throw new Error("Wallet not connected. Unlock Varial (formerly Freighter), approve the connection and try again.");
+    throw new Error(notConnected());
   }
   if (!StrKey.isValidEd25519PublicKey(address)) {
     throw new Error("Use a testnet account that starts with G.");
@@ -40,9 +82,12 @@ async function requireTestnet() {
 async function connectOwner(owner: string) {
   // The wallet picker would open underneath the dashboard's dialogs, so ask the wallet directly.
   initialize();
-  StellarWalletsKit.setWallet(VARIAL_ID);
-  const { address } = await StellarWalletsKit.fetchAddress().catch(() => {
-    throw new Error("Wallet not connected. Unlock Varial (formerly Freighter), approve the connection and try again.");
+  // The one they signed in with. Sessions from before this was saved could only have used Varial.
+  const saved = storage.get(rememberedWallet(owner));
+  const wallet = wallets.find(({ productId }) => productId === saved)?.productId ?? VARIAL_ID;
+  StellarWalletsKit.setWallet(wallet);
+  const { address } = await fromClick(() => StellarWalletsKit.fetchAddress()).catch(() => {
+    throw new Error(notConnected(StellarWalletsKit.selectedModule.productName));
   });
   if (address !== owner) throw new Error("Connect the same wallet you signed in with.");
   await requireTestnet();
@@ -50,7 +95,8 @@ async function connectOwner(owner: string) {
 
 /** A wallet extension may not be able to talk to a page inside an iframe. */
 export function isWalletReachable() {
-  return new VarialModule().isAvailable().catch(() => false);
+  // Only the extension answers this. Web wallets always claim to be available.
+  return varial.isAvailable().catch(() => false);
 }
 
 /** Proves wallet ownership with a signed message. It is not a transaction and moves no money. */
@@ -58,7 +104,9 @@ export async function signIn(challenge: (address: string) => Promise<{ nonce: st
   const address = await connect();
   const { nonce, message } = await challenge(address);
   try {
-    const { signedMessage } = await StellarWalletsKit.signMessage(message, { address, networkPassphrase: Networks.TESTNET });
+    const { signedMessage } = await fromClick(() =>
+      StellarWalletsKit.signMessage(message, { address, networkPassphrase: Networks.TESTNET }));
+    storage.set(rememberedWallet(address), StellarWalletsKit.selectedModule.productId);
     return { nonce, signature: signedMessage };
   } catch {
     throw new Error("Your wallet did not sign the message. Approve the request to sign in.");
@@ -83,9 +131,9 @@ async function signAndSubmit(
 ) {
   let signed: Transaction;
   try {
-    const { signedTxXdr } = await StellarWalletsKit.signTransaction(transaction.toXDR(), {
+    const { signedTxXdr } = await fromClick(() => StellarWalletsKit.signTransaction(transaction.toXDR(), {
       address, networkPassphrase: Networks.TESTNET,
-    });
+    }));
     signed = new Transaction(signedTxXdr, Networks.TESTNET);
   } catch {
     throw new Error(messages.sign);
@@ -104,7 +152,7 @@ async function signAndSubmit(
 }
 
 export async function payWithWallet(payment: Pick<Invoice, "address" | "token" | "amount">, rpcUrl: string) {
-  const address = await connect();
+  const address = await connect(payers);
   await requireTestnet();
   // An account that never held an issued asset has no balance entry, and the token contract errors.
   const held = await simulate(server(rpcUrl), new Contract(payment.token).call("balance", scAddress(address)))

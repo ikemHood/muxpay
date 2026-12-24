@@ -6,12 +6,13 @@ import { loadEnv, root } from "../../../scripts/env";
 import { readConfig } from "./config";
 import { servePages } from "./pages";
 import { createService } from "./service";
+import { sendPinned } from "./webhook-send";
 
 loadEnv();
 const config = readConfig(process.env);
 const database = new DatabaseSync(config.dbPath === ":memory:" ? config.dbPath : resolve(root, config.dbPath));
 database.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
-const { app, jobs } = createService(config, database);
+const { app, jobs } = createService(config, database, sendPinned);
 
 if (process.env.NODE_ENV === "production") {
   const dist = resolve(root, "apps/web/dist");

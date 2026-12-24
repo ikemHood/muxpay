@@ -63,7 +63,7 @@ export interface TransferRow { sourceDomain: number; burnTxHash: string; invoice
 export interface Cursor { ledger: number; token: string }
 /** A null token means the next poll starts at `ledger`. */
 export interface SavedCursor { ledger: number; token: string | null }
-export interface Delivery { id: string; body: string; attempts: number }
+export interface Delivery { id: string; merchantId: string; body: string; attempts: number }
 
 // SQLite returns null for fields the API leaves out.
 export function dropNulls<T extends object>(row: T) {

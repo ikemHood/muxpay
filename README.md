@@ -66,7 +66,7 @@ sequenceDiagram
 | Area | What you get |
 | --- | --- |
 | Checkout | Embeddable modal and hosted payment page, wallet payment, QR code and copyable address |
-| Dashboard | Wallet sign-in, products, payments, balances, withdrawals, API keys |
+| Dashboard | Wallet sign-in, products, payments, balances, withdrawals, API keys, webhooks |
 | Price protection | [Median of up to three oracles](docs/price-guard.md), slippage limit, refused swaps are retried |
 | Cross-chain | [USDC from Arc](docs/cross-chain.md), delivered to the vault through Circle CCTP |
 | API | [Invoices, products, refunds, treasury, signed webhooks](docs/api.md) |
@@ -74,7 +74,7 @@ sequenceDiagram
 
 ## How to run
 
-The quickest way is the live site, [muxpay.vercel.app](https://muxpay.vercel.app). Sign in with a Stellar wallet set to testnet, such as Varial. To run your own copy, follow the steps below.
+The quickest way is the live site, [muxpay.vercel.app](https://muxpay.vercel.app). Sign in with a Stellar wallet set to testnet, Varial or xBull. To run your own copy, follow the steps below.
 
 You need Node 22.12 or newer, Rust with the `wasm32v1-none` target, and Stellar CLI 30.0.1 or newer. If `stellar` on your `PATH` is older, set `STELLAR_CLI` to the newer binary.
 
@@ -124,13 +124,15 @@ MuxPay is a testnet project. Before you rely on it, know this:
 
 - The contracts are unaudited.
 - The dollar token that XLM converts into is **mUSDC**, a testnet stand-in with no redemption backing. It exists because the Circle USDC pool on testnet is mispriced. USDC payments stay as USDC.
-- The testnet pool converts XLM sales of up to about $100. A larger sale moves the pool price too far, so it waits as XLM.
+- How large a sale converts depends on the depth of the testnet demo pool. A fresh `npm run setup` seeds it with 4,000 XLM, which only converts sales of about $2 until you run `npm run demo:pool`. That command deepens it to 250,000 XLM, enough for sales of up to about $100. A larger sale moves the pool price too far, so it waits as XLM.
+- Nobody arbitrages the demo pool, so the live server trades it back to the oracle price every 5 minutes. Its conversion rates are kept up by MuxPay, not by a market.
+- MuxPay's key both issues mUSDC and administers the price guard's oracles, so on this testnet deployment you trust MuxPay for both the dollar token and the price it is checked against. A vault's owner can switch to another guard.
 - A conversion waits while the pool price is unfair. Until it goes through, you hold XLM and carry its price risk. You also carry it between the quote and the swap, and a swap may fill up to the slippage limit (1% by default) below the oracle price.
 - A payment that arrives after its 30-minute checkout expires is not credited. The checkout and the dashboard both say so, and the merchant can refund it.
 - Cross-chain payment has been tested from Arc only, and only through a script. It has not yet been tested with a browser wallet.
 - A refund of a converted sale swaps the sale's dollars back at today's price, so the customer may get slightly more or less XLM than they paid. The vault must still hold the money. Payments from other chains have to be refunded by hand.
 - MuxPay's operator key can convert your balance at a checked price. Only the wallet that owns a vault can withdraw or refund from it. You still rely on the server to match and report payments. See [Security](SECURITY.md).
-- Wallet payment from checkout was tested with one browser wallet, Varial 5.55.0 (formerly Freighter). Other wallets can copy the address or scan the QR code.
+- Merchants can sign in, withdraw and refund with Varial (formerly Freighter) or xBull. Customers can pay from checkout with Varial or Albedo. xBull cannot pay, because it does not yet read W addresses. Other wallets can copy the address or scan the QR code, if they support W addresses.
 
 ## License
 

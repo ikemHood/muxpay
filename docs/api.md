@@ -80,13 +80,28 @@ The default route, `demo`, converts the amount (or the full balance) to mUSDC af
 
 ## Webhooks
 
-Set `WEBHOOK_URL` and `WEBHOOK_SECRET` to receive `invoice.paid`, `invoice.partially_paid`, `invoice.overpaid` and `invoice.refunded` events. The setting belongs to whoever runs the server. It is not available per merchant, so merchants should check `GET /api/invoices/:id`.
+MuxPay sends `invoice.paid`, `invoice.partially_paid`, `invoice.overpaid` and `invoice.refunded` events. Each merchant receives only the events of their own invoices.
 
-Verify the raw body and the `MuxPay-Signature` header with `verifyWebhook` from [`@muxpay/sdk`](../packages/sdk/src/index.ts). Signatures expire after five minutes. Deduplicate retries by the payload `id`. A failed delivery is retried, up to eight attempts in total.
+Set your webhook on the dashboard's Developers page, or through the API with your session or API key:
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/me/webhook` | `{ "url": "https://..." }`, or `null` when none is set |
+| `POST /api/me/webhook` with `{ "url": "https://..." }` | Sets the address. The first time, the response also has the signing `secret` |
+| `POST /api/me/webhook/secret` | Issues a new `secret`. The old one stops being used at once |
+| `DELETE /api/me/webhook` | Removes the webhook and drops undelivered events. Returns 204 |
+
+The secret is returned only when it is issued, so store it then. If you lose it, issue a new one. Events that are still waiting when you change the address go to the new one.
+
+The address must use `https`, carry no user name or password, and resolve only to public addresses. Loopback, private, link-local and other reserved addresses are refused, both when you save it and before each delivery. Redirects are not followed.
+
+The default merchant, who signs in with the server's operator account or uses `API_KEY`, is configured by `WEBHOOK_URL` and `WEBHOOK_SECRET` instead. These belong to whoever runs the server, are not restricted to public `https` addresses, and cannot be changed through the API.
+
+Verify the raw body and the `MuxPay-Signature` header with `verifyWebhook` from [`@muxpay/sdk`](../packages/sdk/src/index.ts). Signatures expire after five minutes. Deduplicate retries by the payload `id`. A delivery succeeds on any 2xx response within five seconds. A failed one is retried, up to eight attempts in total.
 
 ## Watcher
 
-The watcher reads token transfer events and takes the invoice ID from the deposit address. A payment counts only if it arrived in that invoice's vault. Token invoices record a payment made in another token without crediting it, and still credit matching payments after expiry. The watcher saves its cursor in SQLite. A fresh database starts 100 ledgers back, or at `START_LEDGER`. Testnet RPC keeps about seven days of history. Use a fresh `DB_PATH` for a new default vault.
+The watcher reads token transfer events and takes the invoice ID from the deposit address. A payment counts only if it arrived in that invoice's vault. Token invoices record a payment made in another token without crediting it, and still credit matching payments after expiry. The watcher saves its cursor in SQLite. A fresh database starts 100 ledgers back, or at `START_LEDGER`. Testnet RPC keeps about seven days of history. If the watcher was stopped for longer than that, it restarts from the oldest ledger RPC still has and logs the range it could not read. Payments made in that range are not credited. Use a fresh `DB_PATH` for a new default vault.
 
 ## Configuration
 
@@ -103,7 +118,7 @@ The watcher reads token transfer events and takes the invoice ID from the deposi
 | `RELAYER_SECRET` | Creates merchant vaults and delivers cross-chain transfers. Must differ from the operator |
 | `FACILITATOR_SECRET`, `FACILITATOR_MAX_FEE_STROOPS` | x402 settlement fee payer and fee ceiling |
 | `AUTO_CONVERT` | Set to `false` to turn off automatic conversion |
-| `WEBHOOK_URL`, `WEBHOOK_SECRET` | Event delivery |
+| `WEBHOOK_URL`, `WEBHOOK_SECRET` | The default merchant's webhook |
 | `HOST`, `PORT`, `DB_PATH`, `RPC_URL`, `START_LEDGER` | Server settings. The server binds to loopback by default |
 | `TRUST_PROXY` | Set to `true` only behind a proxy you control, so rate limits read `X-Forwarded-For` |
 | `CLIENT_IP_HEADER` | Header to read instead of `X-Forwarded-For` when `TRUST_PROXY` is on |

@@ -48,8 +48,8 @@ export const scPath = (values: string[]) => nativeToScVal(values.map(scAddress))
 export class SimulationError extends Error {}
 
 export async function simulate(server: rpc.Server, operation: xdr.Operation, source?: string) {
-  // Simulations have no signature and advance no account sequence.
-  const account = new Account(source ?? StrKey.encodeEd25519PublicKey(Buffer.alloc(32)), "0");
+  // Simulations have no signature and advance no account sequence. Browsers run this, and they have no Buffer global.
+  const account = new Account(source ?? StrKey.encodeEd25519PublicKey(new Uint8Array(32) as Buffer), "0");
   const tx = new TransactionBuilder(account, { fee: "1000", networkPassphrase: Networks.TESTNET })
     .addOperation(operation).setTimeout(60).build();
   const result = await server.simulateTransaction(tx);

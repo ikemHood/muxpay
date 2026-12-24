@@ -75,6 +75,9 @@ export function migrate(db: Database, vault: string) {
   // 0 for a transfer that arrived too late to count towards its dollar invoice.
   addColumn(db, "payments", "counted", "INTEGER NOT NULL DEFAULT 1");
   db.prepare("UPDATE refunds SET vault = ? WHERE vault IS NULL").run(vault);
+  // Merchants' own webhooks. Deliveries queued before them were all for the default merchant.
+  for (const column of ["webhook_url", "webhook_secret"]) addColumn(db, "merchants", column, "TEXT");
+  addColumn(db, "webhook_deliveries", "merchant_id", `TEXT NOT NULL DEFAULT '${DEFAULT_MERCHANT}'`);
   db.exec(`
     CREATE INDEX IF NOT EXISTS invoices_merchant ON invoices(merchant_id);
     DROP INDEX IF EXISTS one_pending_refund;
