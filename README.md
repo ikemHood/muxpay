@@ -22,7 +22,7 @@ MuxPay is for online shops that want to take crypto without holding it or buildi
 - **Add one tag to your site.** It renders a button that opens the checkout in an overlay. You build no checkout.
 - **Take what the customer has.** XLM or USDC on Stellar, or USDC on Arc through Circle CCTP.
 - **Limit price risk.** XLM paid against a dollar price is swapped to a dollar token automatically, if the swap price passes an on-chain oracle check.
-- **Keep your own vault.** Each merchant has a separate vault contract owned by their Stellar wallet.
+- **Keep your own vault.** Each merchant has a separate vault contract owned by their Stellar wallet. [How the contracts work](docs/contracts.md)
 - **Match every payment to its order.** Each invoice has its own deposit address. No memos.
 
 ## Add it to your site in a minute
@@ -108,6 +108,7 @@ Open [http://localhost:5173](http://localhost:5173) and sign in with a Stellar t
 
 ## Documentation
 
+- [How the contracts work](docs/contracts.md)
 - [Embed the checkout](docs/embed.md)
 - [HTTP API, webhooks and configuration](docs/api.md)
 - [Price guard and conversion](docs/price-guard.md)

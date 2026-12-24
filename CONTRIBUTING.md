@@ -12,7 +12,7 @@ cargo install --locked stellar-cli@30.0.1   # skip if you already have 30.0.1 or
 npm run setup
 ```
 
-The first setup takes about five minutes, mostly compiling contracts. It installs the locked dependencies, funds a testnet owner through Friendbot, builds all three contracts, and configures the price guard, default vault and Soroswap demo pool. Deployment IDs and credentials are saved in the gitignored `.env`. Setup reuses deployed contracts when their WASM is unchanged and keeps existing pool liquidity.
+The first setup takes about five minutes, mostly compiling contracts. It installs the locked dependencies, funds a testnet owner through Friendbot, builds all four contracts, and configures the price guard, default vault, refund swap and Soroswap demo pool. Deployment IDs and credentials are saved in the gitignored `.env`. Setup reuses deployed contracts when their WASM is unchanged and keeps existing pool liquidity.
 
 ## Run
 
